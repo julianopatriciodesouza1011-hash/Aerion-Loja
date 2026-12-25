@@ -1,0 +1,15 @@
+/*
+ * Dentro do visor do Aerion a página não mostra nada em 2D: só o canvas do jogo, que desenha os dois olhos. Os painéis do
+ * jogo continuam montados (é deles que a interface espacial é desenhada e é neles que os cliques chegam), mas invisíveis.
+ */
+html.aerion, html.aerion body { background: #000 !important; overflow: hidden !important; }
+html.aerion body > *:not(canvas):not(.aerion-keep) { opacity: 0 !important; }
+html.aerion body > canvas { opacity: 1 !important; }
+html.aerion * { caret-color: transparent; }
+html.aerion #touch-surface, html.aerion #mobileControls, html.aerion #actions { pointer-events: none !important; }
+/* o modo VR próprio do jogo (SBS, giroscópio, câmera) não existe neste pacote: o visor é o do launcher */
+#homeVRButton, #vrLaunchPanel, #vrSetup, #vrStereoHUD, #handSetup, #handDock { display: none !important; }
+/* sem WebGL 2 não há cena para desenhar os olhos: o aviso do jogo aparece como está */
+html.aerion body > #graphicsCompatibilityError { opacity: 1 !important; }
+/* a aba VR do menu do jogo configurava o modo VR antigo dele (SBS, giroscópio, câmera): dentro do Aerion o visor é o do launcher */
+html.aerion #menuTab-vr, html.aerion #menuPane-vr, html.aerion #orbit-vr { display: none !important; }
