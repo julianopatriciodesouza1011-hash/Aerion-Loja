@@ -16,13 +16,30 @@ for folder in sorted(root.iterdir()):
     assert not folder.is_symlink() and not any(p.is_symlink() for p in folder.rglob("*")), folder
     meta = folder / "jogo.json"
     game = json.loads(meta.read_text(encoding="utf-8-sig")) if meta.exists() else {}
-    assert set(game) <= {"title","online","android","ios","web","order","creator"}, folder
+    assert set(game) <= {"title","online","android","ios","web","order","creator","controller"}, folder
     game.setdefault("title", folder.name.replace("-", " ").title())
     assert isinstance(game["title"], str) and game["title"].strip() and len(game["title"].encode("utf-16-le")) <= 160, folder
     assert isinstance(game.get("online",False), bool) and type(game.get("order",0)) == int, folder
+    assert type(game.get("controller",False)) is bool, folder
+    if game.get("controller"):
+        assert folder.name != "gilla", "Gilla usa apenas rastreamento das mãos."
+        assert (folder/"index.html").is_file(), "Controle requer jogo hospedado na loja"
     if (folder / "index.html").is_file():
         assert "web" not in game, folder
         shutil.copytree(folder, out / "jogos" / folder.name, dirs_exist_ok=True)
+        if game.get("controller"):
+            import hashlib
+            dest = out/"jogos"/folder.name
+            pad = Path("aerion-pad.js").read_bytes()
+            filename = "aerion-pad-" + hashlib.sha256(pad).hexdigest()[:12] + ".js"
+            (dest/filename).write_bytes(pad)
+            page = dest/"index.html"
+            html = page.read_text(encoding="utf-8-sig")
+            tag = '<script src="./'+filename+'"></script>'
+            head = re.search(r"<head(?:\s[^>]*)?>",html,re.I)
+            if head is None: head = re.match(r"\s*<!doctype[^>]+>",html,re.I)
+            at = head.end() if head else 0
+            page.write_text(html[:at]+tag+html[at:], encoding="utf-8")
         game["web"] = BASE + "/jogos/" + folder.name + "/"
     assert any(k in game for k in ("web","ios","android")), folder
     for k,host in [("web",None),("ios","apps.apple.com"),("android","play.google.com")]:
