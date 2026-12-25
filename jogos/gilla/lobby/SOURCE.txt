@@ -1,0 +1,103 @@
+GilaMobi v0.7 — split-screen touch controls, fixed 56% player size
+
+Reference supplied by the user: https://gillawebxr.pages.dev/
+Related repository: https://github.com/stripesvr/Gilla-Open-Source
+
+Assets include geometry, material descriptors, textures, collision triangles,
+fonts and baked lighting from the supplied WebXR reference. The imported region
+now spans x=-35..38, z=-92..-10, y=-26..12 (Unity metres), covering the central
+lobby, shop and nearby corridors/rooms, approximately nine times the previous
+horizontal bounding area. It is still a regional import, not the entire Gilla
+world or every game mode. Props with disabled initial states remain disabled.
+
+Render geometry retains the source coordinates and scale. No artificial scaling
+of the rooms was used. Geometry and collision are stored gzip-compressed and
+expanded locally by the app. Collision has 3 cm vertex clustering to reduce
+mobile cost. The RGBM lightmap was decoded to linear irradiance, downsampled to
+2048x2048 and re-encoded for mobile, with lower exposure and lightmap intensity.
+
+Screen contents are static local previews, not working online systems. Some
+shader effects are approximated. This adaptation does not claim pixel-perfect
+parity with the official game. The repository itself describes a recreation
+with approximations. The old fixed-jump locomotion has been replaced with position-driven floor contacts.
+The player, camera, arm reach and body collision are fixed at 56% of v0.5 size.
+
+The user states that they have official permission to use the assets.
+No login, purchases, accounts, analytics or online-room backend was imported.
+
+Version 0.7 removes virtual joysticks. Each screen half independently owns its
+starting pointer; crossing the divider never changes the controlled arm. A
+separate top strip controls camera look. Multitouch, cancellation and repeated
+gesture starts are handled independently for each arm.
+
+Atualização 0.8: quadros laterais de toque, centro livre para câmera; motor por velocidade e remoção de correções verticais abruptas do corpo. Cenário e recursos gráficos sem alterações.
+
+Version 0.9: Loading screen visual-only code adapted from the user-provided
+https://gillawebxr.pages.dev/ reference (the boot canvas section only).
+Original mascot image: https://gillawebxr.pages.dev/assets/tex/Gilla_LoadingSanta.jpg
+Blue fur recolored yellow locally, preserving the hat, face, eyes and backdrop.
+Black composition, pixel/dither reveal, GILLA wordmark and segmented bar retained.
+Silkscreen font data embedded from that reference. No account/network/microphone
+code or audio imported. Status/version text and automatic lobby transition adapted.
+Hands now ease back to the initial floor-resting pose when released. Automatic
+return is visual only and does not feed contact traction to the locomotion motor.
+
+Version 0.10: CosmeticTerminal (GILLA-LAB), ScreenFont/Pix pixel routines,
+catalog and accessory meshes/textures imported from the user-selected
+https://gillawebxr.pages.dev/ reference (assets/map.json, models/*.bin).
+58 catalog entries have visual resources; the seven missing hand items are
+explicitly excluded, as authorized by the user. 57 individual choices plus
+VIP Tie worn automatically with VIP Suit. All supported items unlocked at the
+user's request (unlike the source shop ownership gate). IDs/slot conflicts,
+14 entries per page, MORE >>, tap same item to remove and persisted worn
+state retained. No new inventory overlay; actual in-world screen and tube.
+FBX rig calibration and touch ray/poke dispatch are mobile adaptations.
+This release covers cosmetic wearing/removal, not multiplayer toy powers,
+combat, economy or all of the source's secondary physics/particle effects.
+
+GilaMobi 0.11 — modos offline autorizados pelo usuário
+Regiões importadas da mesma referência: ModeLobby, ModeMap/THE PLANT,
+BACKROOMS e SplashMap. Geometria, modelos de plataformas, rigs Grinner/Mako,
+malhas de navegação, texturas e áudios originais empacotados localmente.
+VoteScreens, fontes/pixels e shader DotWater extraídos do site de referência.
+O servidor multiplayer NÃO foi importado: há quatro participantes locais,
+um humano e três bots, com autoridade de rodadas OfflineRounds.
+A geração dos percursos é local, baseada nas dimensões/regras dos arquivos
+GillaSplashLayout.cs e GillaSplashLayout.part2.cs do repositório autorizado;
+o próprio código reconstruído não contém o algoritmo Place original completo.
+Aplicada reparação de conectividade entre plataformas e as duas margens.
+Portanto os sorteios não são idênticos aos do servidor. Combate/bots, física
+por quadros de toque e efeitos secundários são adaptações, não paridade total.
+Referência das regras: https://github.com/stripesvr/Gilla-Open-Source
+
+GilaMobi 0.12: multiplayer experimental implementado na adaptação, não servidor
+oficial. Salas por código, humanos reais, votos/rodadas/combate e Splash
+sincronizados por servidor próprio Python/aiohttp. Servidor e túnel temporários,
+sem garantia de disponibilidade. Offline preservado. Consulte LEIA-ME.
+
+GilaMobi0.13: multiplayer simplificado para duas pessoas por RTCDataChannel.
+PeerJS Cloud faz apenas a sinalização; autoridade da partida no celular criador.
+Sem servidor/túnel temporário do assistente. Bibliotecas/licenças empacotadas.
+STUN somente, sem TURN contratado: pode falhar em redes com NAT/firewall
+restritivo. Não testado em dois celulares físicos ou redes móveis distintas.
+Mapas/recursos e adaptações offline preservados. Ver LEIA-ME0.13.
+
+GilaMobi0.14: até 15 pessoas (criador +14 convidados) em estrela WebRTC,
+mesma sinalização pública e STUN da0.13. GillaOS/ROOM no computador 3D,
+teclado físico dos três lobbies, sem janela multiplayer2D. Salas privadas por
+código, sem lista pública/voz. Saída individual não reinicia a partida;
+criador saindo encerra sala. Limitações de rede/telefone mantidas.
+Testes:15 clientes de protocolo/canais reais; jogo com14 avatares remotos;
+duas instâncias completas e regressões. Não15 celulares físicos. Ver LEIA-ME0.14.
+
+GilaMobi0.15: proximidade do computador revela Entrar; câmera aproxima e
+painel2D simplifica criar/entrar/sair de sala. Mantidos15 jogadores e transporte
+PeerJS/STUN da0.14. Impulso de contato mais forte, resposta mais rápida e
+menor atrito no chão; sem força automática ao soltar nem no ar. Não testado
+em Android físico. Consulte LEIA-ME0.15 para testes e limitações.
+
+GilaMobi0.16: VR Box Android experimental com SBS, giroscópio nativo,
+modelo MediaPipe HandLandmarker0.10.18/v1 local em Worker, GPU/CPU e
+câmera traseira para aproximar movimento dos braços. Não é servidor de vídeo,
+6DoF, rastreamento de braços completos ou controlador VR dedicado. Não testado
+em PocoX5/VRBox físico; sem promessa de latência/FPS. Ver LEIA-ME0.16 e licenças.
