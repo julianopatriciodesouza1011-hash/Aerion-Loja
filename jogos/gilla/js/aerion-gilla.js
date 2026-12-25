@@ -31,8 +31,15 @@
     maxPush: 4.0,           // m/s, teto do empurrão de uma mão (o modo VR antigo do jogo usava 2,8)
     jumpGuard: 0.32,        // m, salto de uma mão num quadro que é tratado como falha do rastreio
     settleMs: 110,          // ms antes de uma mão que reapareceu poder empurrar
-    renderScaleMin: 0.6,    // fração mínima da resolução nativa quando o aparelho não acompanha 60 quadros/s
-    anisotropy: 4,          // filtragem das texturas vistas de lado (chão, paredes)
+    renderScaleMin: 0.45,   // fração mínima da resolução nativa quando o aparelho não acompanha
+    anisotropy: 4,          // filtragem das texturas vistas de lado (chão, paredes); no perfil leve, 2
+    convergence: 1.6,       // m, distância em que os dois olhos se cruzam no perfil leve (um desenho só do mundo)
+    twistGain: 1.5,         // giro do pulso: o Gilla gira 1,5× o que a mão girou em volta do antebraço (fica mais fácil virar)
+    twistMax: 3.0,          // rad, teto do giro amplificado
+    runSpeed: 3.4,          // m/s, velocidade do assistente de corrida (abaixo do limite de 4,1 m/s que derruba o Gilla)
+    runAccel: 12,           // m/s², quanto o assistente acelera por segundo
+    runStroke: 0.85,        // m/s para baixo que conta como uma passada
+    runHold: 0.75,          // s que a corrida dura depois da última passada
     forceRatio: null,       // testes: fixa a resolução (null = nativa do aparelho)
     panelRefPx: 760,        // px CSS do painel mais largo do jogo (menu, salas): ocupa `panelFill` da largura do olho
     panelFill: 0.8,
@@ -42,7 +49,33 @@
   };
 
   var VIRTUAL_WIDTH = 1280;
-  var AER = window.__AER = { on: false, tuning: TUNING, render: render, head: head, hand: hand, debug: {} };
+
+  // ---------------------------------------------------------------- perfil de desempenho
+  // "leve" (padrão no Aerion): a edição leve do próprio autor (mediump, menos decorações/partículas/manchas, texturas até
+  // 1024), o mundo desenhado uma vez por quadro e composto nos dois olhos, distância de visão curta com neblina, resolução
+  // adaptativa. "completo": estéreo de verdade (dois desenhos), visão longe, edição normal. Escolha no menu do jogo.
+  var PROFILES = {
+    leve: { mono: true, start: 1.0, max: 1.0, far: 36, fogNear: 14, aniso: 2, halfRate: true, faces: true, ui: 2 },
+    completo: { mono: false, start: 1.0, max: 1.0, far: 0, fogNear: 0, aniso: 4, halfRate: false, faces: false, ui: 1 }
+  };
+  var profileName = 'leve';
+  try { if (localStorage.getItem('gilla.aerion.graphics') === 'completo') profileName = 'completo'; } catch (e) { }
+  var PROFILE = PROFILES[profileName];
+  if (A.uaVersion > 0 && profileName === 'leve') { window.__AERlite = true; window.__AERtexMax = 1024; }
+  var runLevelSaved = 1;
+  try { var rs = localStorage.getItem('gilla.aerion.run'); if (rs !== null && isFinite(+rs)) runLevelSaved = +rs; } catch (e) { }
+  /** A imagem tem pixels transparentes? (amostra de 64×64; JPEG nunca tem) Usado para não reduzir essas imagens por canvas. */
+  window.__AERhasAlpha = function (img, url) {
+    if (/\.jpe?g(\?|#|$)/i.test(url || '')) return false;
+    try {
+      var c = document.createElement('canvas'); c.width = 64; c.height = 64;
+      var g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 64, 64);
+      var d = g.getImageData(0, 0, 64, 64).data;
+      for (var i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+      return false;
+    } catch (e) { return true; }                      // na dúvida, não reduz
+  };
+  var AER = window.__AER = { on: false, tuning: TUNING, render: render, head: head, hand: hand, assist: assist, slowFaces: false, profile: profileName, debug: {} };
   var aerion = false;            // modo Aerion ativo (classe html.aerion, guardas, interface espacial)
   var now = function () { return performance.now(); };
   var T = function () { return window.__AERthree; };
@@ -86,6 +119,7 @@
   }
 
   // o launcher novo se anuncia no user agent: tudo já começa no modo certo
+  A.lightPacket = true;                 // o Gilla usa só os pontos em 3D, o raio e a pinça
   if (A.uaVersion > 0) enterAerion();
   var addEL = window.addEventListener;
   window.addEventListener = function (type, fn, o) {
@@ -172,27 +206,67 @@
   }
 
   // ---------------------------------------------------------------- mãos
-  function handState() { return { seenAt: -1, firstAt: -1, gen: -1, target: null, last: null, out: null, guardUntil: 0, neutral: true, curls: {} }; }
+  function handState() { return { seenAt: -1, firstAt: -1, gen: -1, last: null, out: null, guardUntil: 0 }; }
   var hands = [handState(), handState()];
-  var NEUTRAL = null;
+  var NEUTRAL = null, NEUTRAL_INV = null;
+  var H = null;      // vetores e quatérnios reaproveitados (nada é alocado por quadro)
 
+  function handTemps(t) {
+    if (H) return H;
+    H = { w: new t.Vector3(), a: new t.Vector3(), b: new t.Vector3(), m: new t.Vector3(), o: new t.Vector3(), s: new t.Vector3(), s2: new t.Vector3(),
+      n: new t.Vector3(), z: new t.Vector3(), p: new t.Vector3(), q: new t.Vector3(), r: new t.Vector3(), d1: new t.Vector3(), d2: new t.Vector3(),
+      local: new t.Vector3(), mat: new t.Matrix4(), obs: new t.Quaternion(), rel: new t.Quaternion(), twist: new t.Quaternion(), swing: new t.Quaternion(),
+      axis: new t.Vector3(0, 0, -1) };
+    NEUTRAL = new t.Quaternion().setFromRotationMatrix(new t.Matrix4().makeBasis(new t.Vector3(-1, 0, 0), new t.Vector3(0, 0, -1), new t.Vector3(0, -1, 0)));
+    NEUTRAL_INV = NEUTRAL.clone().invert();
+    return H;
+  }
   function jointV(h, k, v) { return v.set(h.joints[k * 3], h.joints[k * 3 + 1], h.joints[k * 3 + 2]); }
 
-  /** Orientação da mão no espaço da câmera, com a mesma base do pipeline de mãos do jogo (j2: base do médio, índice→mindinho). */
-  function handBasis(h, side, out) {
-    var t = T(), o = jointV(h, 9, tmp.v).sub(jointV(h, 0, tmp.v2)).normalize();
-    var s = jointV(h, 17, new t.Vector3()).sub(jointV(h, 5, tmp.v2)).multiplyScalar(side === 0 ? 1 : -1).normalize();
-    var a = new t.Vector3().crossVectors(s, o).normalize();
+  /**
+   * Orientação da mão no espaço da câmera, com a mesma base que o pipeline de mãos do jogo usa (base do médio para frente,
+   * indicador→mindinho para o lado). O lado vem da média de dois vetores (base do indicador→base do mindinho e a normal do
+   * triângulo pulso-indicador-mindinho), o que diminui o ruído da profundidade estimada de um ponto só. Depois o giro em volta
+   * do antebraço é amplificado (`twistGain`): virar a mão para a esquerda ou para a direita fica bem mais fácil.
+   */
+  function handOrientation(h, side, out) {
+    var o = jointV(h, 9, H.o).sub(jointV(h, 0, H.w));
+    if (o.lengthSq() < 1e-6) return out.copy(NEUTRAL);
+    o.normalize();
+    var sign = side === 0 ? 1 : -1;
+    var s = jointV(h, 17, H.s).sub(jointV(h, 5, H.a)).multiplyScalar(sign);
+    // normal da palma pelo triângulo pulso→indicador × pulso→mindinho; o lado é normal × frente
+    H.d1.copy(H.a).sub(H.w); H.d2.copy(jointV(h, 17, H.b)).sub(H.w);
+    H.n.crossVectors(H.d1, H.d2).multiplyScalar(sign);
+    H.s2.crossVectors(o, H.n);
+    if (s.lengthSq() > 1e-8) s.normalize();
+    // a normal dá o lado com o sinal que a mão (esquerda ou direita) impõe: alinha com o lado do indicador→mindinho antes de
+    // somar (sem isso, numa das mãos os dois se anulavam e o giro do pulso ficava preso no ruído)
+    if (H.s2.lengthSq() > 1e-8) { H.s2.normalize(); if (H.s2.dot(s) < 0) H.s2.negate(); s.add(H.s2); }
+    if (s.lengthSq() < 1e-8) return out.copy(NEUTRAL);
+    var a = H.z.crossVectors(s, o).normalize();
     s.crossVectors(o, a).normalize();
-    if (a.lengthSq() < 0.5) return out.identity();
-    tmp.m2.makeBasis(s, o, a);
-    return out.setFromRotationMatrix(tmp.m2);
+    H.mat.makeBasis(s, o, a);
+    out.setFromRotationMatrix(H.mat);
+    // rotação em relação à pose neutra, separada em giro (em volta dos dedos/antebraço) e o resto; o giro é amplificado
+    var r = H.rel.copy(out).multiply(NEUTRAL_INV);
+    var ax = H.axis, dot = r.x * ax.x + r.y * ax.y + r.z * ax.z;
+    var tw = H.twist.set(ax.x * dot, ax.y * dot, ax.z * dot, r.w);
+    var len = Math.hypot(tw.x, tw.y, tw.z, tw.w);
+    if (len < 1e-6) return out;
+    tw.x /= len; tw.y /= len; tw.z /= len; tw.w /= len;
+    var ang = 2 * Math.atan2(tw.x * ax.x + tw.y * ax.y + tw.z * ax.z, tw.w);
+    while (ang > Math.PI) ang -= 2 * Math.PI;
+    while (ang < -Math.PI) ang += 2 * Math.PI;
+    var sw = H.swing.copy(tw).invert().premultiply(r);           // r = swing · twist
+    tw.setFromAxisAngle(ax, Math.max(-TUNING.twistMax, Math.min(TUNING.twistMax, ang * TUNING.twistGain)));
+    return out.copy(sw).multiply(tw).multiply(NEUTRAL);
   }
   function curl(h, d) {
-    var l = 0, t = T(), p = new t.Vector3(), q = new t.Vector3(), r = new t.Vector3();
+    var l = 0;
     for (var i = 0; i < 2; i++) {
-      jointV(h, d + i, p); jointV(h, d + i + 1, q); jointV(h, d + i + 2, r);
-      var m = q.clone().sub(p), g = r.sub(q);
+      jointV(h, d + i, H.p); jointV(h, d + i + 1, H.q); jointV(h, d + i + 2, H.r);
+      var m = H.d1.copy(H.q).sub(H.p), g = H.d2.copy(H.r).sub(H.q);
       if (m.lengthSq() > 1e-8 && g.lengthSq() > 1e-8) l += Math.acos(Math.max(-1, Math.min(1, m.normalize().dot(g.normalize()))));
     }
     return Math.max(0, Math.min(1.5, l * 0.7));
@@ -206,6 +280,7 @@
     var t = mats();
     var F = A.frame, h = F.hands[i], st = hands[i];
     if (!t || !A.live || !player || !camera || F.systemUi || ui.blocksHands()) { st.firstAt = -1; return null; }
+    handTemps(t);
     var tNow = now();
     if (!h) {
       // uma piscada curta do rastreio: o braço fica onde estava, sem empurrar
@@ -213,27 +288,27 @@
       st.firstAt = -1;
       return null;
     }
-    if (st.firstAt < 0) { st.firstAt = tNow; st.neutral = true; }
+    if (st.firstAt < 0) st.firstAt = tNow;
     st.seenAt = tNow;
     headWorld(camera);
     // pulso no mundo: a cabeça do jogo + o ponto medido pelo launcher, com o alcance do Gilla
-    var w = jointV(h, 0, new t.Vector3());
-    var dist = w.length() * TUNING.armGain;
-    w.setLength(Math.min(dist, TUNING.armMax));
+    var w = jointV(h, 0, H.w);
+    w.setLength(Math.min(w.length() * TUNING.armGain, TUNING.armMax));
     w.applyMatrix4(tmp.headM);
-    var local = player.worldToLocal(w);
+    var local = H.local.copy(w);
+    player.worldToLocal(local);
     if (!st.out) st.out = { floorContact: false, target: new t.Vector3(), orientation: new t.Quaternion(), curls: {}, stamp: 0, generation: 0, drive: false, pinch: false, cameraOnly: true };
+    if (!st.last) st.last = new t.Vector3().copy(local);
     var o = st.out;
-    var jump = st.last && st.last.distanceTo(local) > TUNING.jumpGuard;
+    var jump = st.last.distanceTo(local) > TUNING.jumpGuard;
     if (jump) st.guardUntil = tNow + 140;
-    st.last = (st.last || new t.Vector3()).copy(local);
+    st.last.copy(local);
     o.target.copy(local);
     // orientação: no primeiro quadro de cada geração vai a pose neutra (palma para baixo, dedos para frente) para o jogo
     // tirar a referência dela; depois, a rotação medida em relação a ela
-    if (!NEUTRAL) NEUTRAL = new t.Quaternion().setFromRotationMatrix(new t.Matrix4().makeBasis(new t.Vector3(-1, 0, 0), new t.Vector3(0, 0, -1), new t.Vector3(0, -1, 0)));
     var g = generation * 64 + (st.firstAt | 0) % 64;
     if (st.gen !== g) { st.gen = g; o.orientation.copy(tmp.headQ).multiply(NEUTRAL); }
-    else handBasis(h, i, o.orientation).premultiply(tmp.headQ);
+    else handOrientation(h, i, o.orientation).premultiply(tmp.headQ);
     o.generation = g;
     o.stamp = tNow;
     var c = o.curls;
@@ -243,19 +318,114 @@
     return o;
   }
 
+  // ---------------------------------------------------------------- assistente de corrida
+  // Com a câmera do celular no visor, a mão some assim que desce para empurrar o chão. O assistente lê o gesto de correr:
+  // olhando para frente, cada mão que desce rápido (ou sai por baixo da imagem descendo) é uma passada; as duas juntas valem
+  // mais. Enquanto houver passadas, o Gilla anda para onde a pessoa olha, só com os pés no chão.
+  var RUN = { level: runLevelSaved, prev: [null, null], run: 0, lastMs: -1e9, groundMs: -1e9, active: false, strokes: 0 };
+  function lookPitch() { var b = A.frame.head.basis; return Math.asin(Math.max(-1, Math.min(1, -b[7]))); }
+  function stroke(i, t) {
+    var other = RUN.prev[1 - i], both = other && Math.abs(other.strokeAt - t) < 0.3;
+    RUN.prev[i] && (RUN.prev[i].strokeAt = t);
+    RUN.run = Math.min(1, RUN.run + (both ? 0.75 : 0.45));
+    if (!RUN.active) { RUN.active = true; A.haptic(false); }
+    RUN.lastMs = now(); RUN.strokes++;
+  }
+  function trackStrokes(F) {
+    if (!RUN.level) return;
+    var t = F.t, pitch = lookPitch(), facing = pitch > -0.65 && pitch < 0.5;
+    for (var i = 0; i < 2; i++) {
+      var h = F.hands[i], pv = RUN.prev[i];
+      if (h) {
+        var y = h.joints[1];
+        if (!pv) { RUN.prev[i] = { t: t, y: y, vy: 0, strokeAt: -1e9, gone: false }; continue; }
+        var dt = t - pv.t;
+        if (dt > 0.002 && dt < 0.25) pv.vy = pv.vy * 0.4 + ((y - pv.y) / dt) * 0.6; else pv.vy = 0;
+        pv.t = t; pv.y = y; pv.gone = false;
+        if (facing && pv.vy < -TUNING.runStroke && y < -0.08 && t - pv.strokeAt > 0.26) stroke(i, t);
+      } else if (pv) {
+        // saiu da imagem descendo: conta como passada uma vez
+        if (!pv.gone && facing && t - pv.t < 0.25 && pv.vy < -0.35 && pv.y < -0.1 && t - pv.strokeAt > 0.26) stroke(i, t);
+        pv.gone = true;
+        if (t - pv.t > 0.8) RUN.prev[i] = null;
+      }
+    }
+  }
+  A.on('frame', trackStrokes);
+
+  /** Chamado pelo loop do jogo depois do motor dele e antes de mover o Gilla. `vel` é a velocidade do jogo (m/s, mundo). */
+  function assist(dt, vel, grounded) {
+    if (!RUN.level || !vel || A.frame.systemUi || ui.blocksHands() || !tmp.ready) { RUN.run = 0; RUN.active = false; return; }
+    var tNow = now();
+    if (grounded) RUN.groundMs = tNow;
+    var idle = (tNow - RUN.lastMs) / 1000;
+    RUN.run *= Math.exp(-dt / (idle > TUNING.runHold ? 0.12 : 0.9));
+    if (RUN.run < 0.04) { RUN.run = 0; RUN.active = false; return; }
+    if (tNow - RUN.groundMs > 200) return;                         // no ar o assistente não empurra
+    var cam = G() && G().camera;
+    if (!cam) return;
+    var me = cam.matrixWorld.elements, fx = -me[8], fz = -me[10], l = Math.hypot(fx, fz);
+    if (l < 0.2) return;
+    fx /= l; fz /= l;
+    var desired = TUNING.runSpeed * RUN.level * Math.min(1, RUN.run * 1.4);
+    var along = vel.x * fx + vel.z * fz;
+    if (along < desired) {
+      var inc = Math.min(desired - along, TUNING.runAccel * RUN.level * dt);
+      vel.x += fx * inc; vel.z += fz * inc;
+    }
+  }
+
+  // ---------------------------------------------------------------- opções do Aerion no menu do jogo
+  function addMenuRows() {
+    // a aba Geral é criada pelo jogo quando o mapa termina de carregar: até lá, espera
+    var pane = document.getElementById('menuPane-general');
+    if (!pane || document.getElementById('aerionRun')) return;
+    var row = function (id, title, onClick) {
+      var b = document.createElement('button');
+      b.id = id; b.className = 'menuRow'; b.type = 'button';
+      b.innerHTML = '<span><strong></strong><small></small></span><span aria-hidden="true">›</span>';
+      b.querySelector('strong').textContent = title;
+      b.onclick = onClick;
+      pane.prepend(b);
+      return b;
+    };
+    var runNames = { 0: 'Desligado', 1: 'Normal', 1.5: 'Forte' };
+    var gfx = row('aerionGraphics', 'Gráficos no Aerion', function () {
+      var next = profileName === 'leve' ? 'completo' : 'leve';
+      try { localStorage.setItem('gilla.aerion.graphics', next); } catch (e) { }
+      gfx.querySelector('small').textContent = 'Reabrindo o jogo…';
+      setTimeout(function () { location.reload(); }, 400);
+    });
+    gfx.querySelector('small').textContent = (profileName === 'leve' ? 'Leve (mais fluido)' : 'Completo (estéreo total, mais pesado)') + ' · trocar reabre o jogo';
+    var run = row('aerionRun', 'Assistente de corrida', function () {
+      RUN.level = RUN.level === 1 ? 1.5 : RUN.level === 1.5 ? 0 : 1;
+      try { localStorage.setItem('gilla.aerion.run', String(RUN.level)); } catch (e) { }
+      setRun();
+    });
+    var setRun = function () { run.querySelector('small').textContent = runNames[RUN.level] + ' · olhe para frente e abaixe as mãos com força para correr'; };
+    setRun();
+  }
+  A.on('frame', function () { if (aerion && !document.getElementById('aerionRun')) addMenuRows(); });
+
   function releaseAll() { for (var i = 0; i < 2; i++) { hands[i].firstAt = -1; pointers[i] && pointerRelease(i, true); } }
 
   // ---------------------------------------------------------------- desenho nos olhos do launcher
-  var R = { eyes: null, ui: null, ratio: 1, ratioAt: 0, slow: 0, fast: 0, lastT: 0, ema: 16.7, mask: null };
+  var R = { eyes: null, ui: null, ratio: 1, ratioAt: 0, lastT: 0, ema: 16.7, mask: null, started: false, frame: 0,
+    rt: null, rtKey: '', mono: null, comp: null, qRender: null, worldAt: 0, fogApplied: null, worldFrames: 0, compFrames: 0 };
 
   function ensureRender(renderer) {
     var t = T();
     if (R.eyes) return true;
     if (!t) return false;
     R.eyes = [0, 1].map(function () { var c = new t.PerspectiveCamera(); c.matrixAutoUpdate = false; c.matrixWorldAutoUpdate = false; return c; });
-    R.ratio = nativeRatio();
+    R.mono = new t.PerspectiveCamera(); R.mono.matrixAutoUpdate = false; R.mono.matrixWorldAutoUpdate = false;
+    R.qRender = new t.Quaternion();
+    R.ratio = nativeRatio() * PROFILE.start;
     renderer.setPixelRatio(R.ratio);
+    AER.slowFaces = PROFILE.faces;
     ui.init(t);
+    initComposite(t);
+    hookAdd(t);
     return true;
   }
 
@@ -269,22 +439,23 @@
     return Math.max(0.5, Math.min(3, r || 1));
   }
 
-  /** Resolução adaptativa: começa na nativa, desce só se o aparelho não acompanhar, devagar e com folga (cada troca realoca o buffer). */
+  /** Resolução adaptativa entre `renderScaleMin` e o teto do perfil; troca devagar e com folga (cada troca realoca o buffer). */
   function adapt(renderer, tNow) {
     if (R.lastT) { var dt = tNow - R.lastT; if (dt > 0 && dt < 250) R.ema += (dt - R.ema) * 0.05; }
     R.lastT = tNow;
-    var max = nativeRatio(), min = max * TUNING.renderScaleMin;
-    // carregando (tela de abertura, nome), os quadros são lentos por causa do download, não da cena: fica na nativa
+    var nat = nativeRatio(), max = nat * PROFILE.max, min = nat * TUNING.renderScaleMin;
+    // carregando (tela de abertura, nome), os quadros são lentos por causa do download, não da cena
     var started = !!(G() && G().getState && G().getState().started);
     if (!started || !R.started) {
+      var want = nat * PROFILE.start;
       if (started) { R.started = true; R.ema = 16.7; R.ratioAt = tNow; }
-      if (Math.abs(R.ratio - max) > 0.01) { R.ratio = max; renderer.setPixelRatio(max); renderer.setSize(innerWidth, innerHeight); }
+      if (Math.abs(R.ratio - want) > 0.01) { R.ratio = want; renderer.setPixelRatio(want); renderer.setSize(innerWidth, innerHeight); }
       return;
     }
-    if (tNow - R.ratioAt < 3000) return;
+    if (tNow - R.ratioAt < 2500) return;
     var next = Math.min(R.ratio, max);
-    if (R.ema > 19.5 && next > min) next = Math.max(min, next - max * 0.1);
-    else if (R.ema < 15.5 && next < max) next = Math.min(max, next + max * 0.08);
+    if (R.ema > 19 && next > min) next = Math.max(min, next - nat * 0.1);
+    else if (R.ema < 15.5 && next < max) next = Math.min(max, next + nat * 0.06);
     if (Math.abs(next - R.ratio) > 0.01) { R.ratio = next; R.ratioAt = tNow; renderer.setPixelRatio(next); renderer.setSize(innerWidth, innerHeight); }
   }
 
@@ -294,7 +465,7 @@
   function sharpen(renderer, scene, tNow) {
     if (tNow - sharpAt < 2000) return;
     sharpAt = tNow;
-    var max = Math.min(TUNING.anisotropy, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
+    var max = Math.min(PROFILE.aniso, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
     if (max <= 1) return;
     var fix = function (m) {
       if (!m) return;
@@ -306,22 +477,168 @@
     scene.traverse(function (o) { if (o.material) { if (Array.isArray(o.material)) o.material.forEach(fix); else fix(o.material); } });
   }
 
-  /** O callback de desenho do jogo, dentro do Aerion. Devolve true: o jogo não desenha a imagem única dele. */
+  /**
+   * Distância de visão do perfil leve: o que está além some na neblina da cor do céu (menos triângulos e chamadas de desenho;
+   * no lobby, de 1,15 milhão de triângulos até 80 m para ~260 mil até 20 m). Neblina própria do jogo (cavernas) fica, só
+   * encurtada.
+   */
+  function applyFog(scene) {
+    if (!PROFILE.far) return;
+    var t = T(), f = scene.fog;
+    if (f && f !== R.fogApplied) {
+      if (f.isFogExp2) {
+        // neblina exponencial do jogo (lobby: 0,032): engrossada só o bastante para cobrir 95% no fim da visão, sem estalo
+        var dMin = 1.75 / PROFILE.far;
+        if (f.density < dMin) f.density = dMin;
+      } else if (f.far > PROFILE.far) { f.far = PROFILE.far; f.near = Math.min(f.near, PROFILE.fogNear); }
+      return;
+    }
+    if (!f) {
+      var bg = scene.background && scene.background.isColor ? scene.background : new t.Color('#9abfc0');
+      R.fogApplied = scene.fog = new t.Fog(bg.getHex(), PROFILE.fogNear, PROFILE.far);
+    } else if (scene.background && scene.background.isColor) f.color.copy(scene.background);
+  }
+
+  // -------- objetos parados: a matriz não é recalculada a cada quadro (3473 objetos no lobby, 3167 com atualização automática)
+  // Só congela o que está parado há 2 s, com toda a linha de pais parada, fora do Gilla e da câmera. Os congelados são
+  // conferidos a cada quadro (antes da atualização da cena) com uma conta barata; o que mexer volta a atualizar no mesmo
+  // quadro, junto com tudo que está pendurado nele, e não é mais congelado.
+  var FZ = { at: 0, st: new WeakMap(), list: [], frozen: 0, thawed: 0 };
+  function sig(o) {
+    var p = o.position, q = o.quaternion, s = o.scale;
+    return p.x + p.y * 3.1 + p.z * 7.3 + q.x * 11 + q.y * 13 + q.z * 17 + q.w * 19 + s.x * 23 + s.y * 29 + s.z * 31;
+  }
+  function freezeVisit(o, keep, parentOk) {
+    if (keep(o)) return;                                         // o Gilla e a câmera: nem eles nem nada pendurado neles
+    var st = FZ.st.get(o);
+    if (!st) { st = { sig: sig(o), still: 0, dyn: false, frozen: false }; FZ.st.set(o, st); }
+    if (!st.frozen) {
+      var v = sig(o);
+      if (v !== st.sig) { st.sig = v; if (st.still > 0 || st.seen) st.dyn = true; st.still = 0; } else st.still++;
+      st.seen = true;
+    }
+    var selfOk = parentOk && !st.dyn && st.still >= 4 && o.matrixAutoUpdate && !o.isSkinnedMesh && !o.isBone && !o.isCamera && !o.isLight;
+    if (selfOk && !st.frozen) {
+      o.updateMatrix(); o.updateMatrixWorld(false);
+      o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; st.frozen = true; FZ.frozen++; FZ.list.push(o);
+    }
+    var ch = o.children;
+    for (var i = 0; i < ch.length; i++) freezeVisit(ch[i], keep, selfOk || st.frozen);
+  }
+  function thaw(o, moved) {
+    var st = FZ.st.get(o);
+    if (st && st.frozen) { st.frozen = false; o.matrixAutoUpdate = true; o.matrixWorldAutoUpdate = true; FZ.frozen--; FZ.thawed++; }
+    if (st && moved) { st.dyn = true; st.still = 0; st.sig = sig(o); }
+    var ch = o.children;
+    for (var i = 0; i < ch.length; i++) thaw(ch[i], false);
+  }
+  /** Cada quadro, antes de atualizar a cena: devolve à atualização normal o que mexeu. */
+  function checkFrozen() {
+    var L = FZ.list, w = 0;
+    for (var i = 0; i < L.length; i++) {
+      var o = L[i], st = FZ.st.get(o);
+      if (!st || !st.frozen) continue;
+      if (sig(o) !== st.sig || !o.parent) { thaw(o, true); continue; }
+      L[w++] = o;
+    }
+    L.length = w;
+  }
+  function freezeStatic(scene, tNow) {
+    if (!R.started || TUNING.freeze === false) return;
+    checkFrozen();
+    if (tNow - FZ.at < 500) return;
+    FZ.at = tNow;
+    var g = G(), player = g && g.player, cam = g && g.camera;
+    var keep = function (o) { return o === player || o === cam; };
+    var ch = scene.children;
+    for (var i = 0; i < ch.length; i++) freezeVisit(ch[i], keep, true);
+  }
+  /** Algo novo pendurado numa parte congelada: solta na hora (senão apareceria na origem até a próxima conferência). */
+  function hookAdd(t) {
+    var O3 = Object.getPrototypeOf(t.Mesh.prototype);
+    while (O3 && !Object.prototype.hasOwnProperty.call(O3, 'add')) O3 = Object.getPrototypeOf(O3);
+    if (!O3 || O3.add.__aerion) return;
+    var add = O3.add, attach = O3.attach;
+    // o que chegou herda a atualização normal (não fica preso a uma matriz de mundo velha); o pai congelado continua
+    var fresh = function (args) { for (var i = 0; i < args.length; i++) { var c = args[i]; if (c && FZ.st.has(c) && FZ.st.get(c).frozen) thaw(c, true); } };
+    O3.add = function () { var r = add.apply(this, arguments); if (FZ.frozen) { fresh(arguments); for (var i = 0; i < arguments.length; i++) if (arguments[i] && arguments[i].updateMatrixWorld) arguments[i].updateMatrixWorld(true); } return r; };
+    O3.add.__aerion = true;
+    if (attach) O3.attach = function (c) { var r = attach.apply(this, arguments); if (FZ.frozen) fresh(arguments); return r; };
+  }
+
+  // -------- um desenho do mundo por quadro, composto nos dois olhos
+  var COMP_VS = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
+  var COMP_FS = [
+    'uniform sampler2D tex;uniform mat3 rot;uniform vec2 fe;uniform vec2 fr;uniform float off;uniform float d0;varying vec2 vUv;',
+    'void main(){',
+    // raio deste pixel no olho atual, até a distância de convergência; em volta do centro da cabeça; girado para a cabeça de
+    // quando o mundo foi desenhado (reprojeção da rotação); projetado no buffer
+    ' vec2 ndc=vUv*2.-1.;vec3 p=vec3(ndc.x/fe.x,ndc.y/fe.y,-1.)*d0+vec3(off,0.,0.);vec3 d=rot*p;',
+    ' if(d.z>-.0001){gl_FragColor=vec4(0.,0.,0.,1.);return;}',
+    ' vec2 uv=(d.xy/-d.z)*fr*.5+.5;',
+    ' if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.){gl_FragColor=vec4(0.,0.,0.,1.);return;}',
+    ' gl_FragColor=texture2D(tex,uv);',
+    ' #include <tonemapping_fragment>',
+    ' #include <colorspace_fragment>',
+    '}'].join('\n');
+  function initComposite(t) {
+    if (!t.ShaderMaterial || !t.WebGLRenderTarget || !t.OrthographicCamera) { PROFILE = PROFILES.completo; return; }
+    var mat = new t.ShaderMaterial({ vertexShader: COMP_VS, fragmentShader: COMP_FS, depthTest: false, depthWrite: false,
+      uniforms: { tex: { value: null }, rot: { value: new t.Matrix3() }, fe: { value: new t.Vector2(1, 1) }, fr: { value: new t.Vector2(1, 1) }, off: { value: 0 }, d0: { value: 1.6 } } });
+    var quad = new t.Mesh(new t.PlaneGeometry(2, 2), mat);
+    quad.frustumCulled = false;
+    var sc = new t.Scene(); sc.add(quad);
+    R.comp = { mat: mat, scene: sc, cam: new t.OrthographicCamera(-1, 1, 1, -1, 0, 1), m4: new t.Matrix4(), q: new t.Quaternion() };
+  }
+  /** Margem do buffer além do olho (a reprojeção gira até ~9° sem mostrar borda; o deslocamento de cada olho cabe nela). */
+  var RT_MARGIN = 0.16;
+
+  /** O callback de desenho do jogo, dentro do Aerion. Desenha nos olhos que o launcher indicou; o jogo não desenha a imagem dele. */
   function render(renderer, scene, camera) {
     var F = A.frame;
     if (!ensureRender(renderer)) return renderer.render(scene, camera);
     var tNow = now();
+    R.frame++;
     adapt(renderer, tNow);
-    sharpen(renderer, scene, tNow);
     var s = renderer.getSize(tmp.size || (tmp.size = new (T().Vector2)()));
     if (Math.abs(s.x - innerWidth) > 1 || Math.abs(s.y - innerHeight) > 1) renderer.setSize(innerWidth, innerHeight);
     if (!mats()) return;
+    var mono = PROFILE.mono && R.comp && F.eyeCount === 2;
+    // mundo a cada quadro; com o aparelho atrasado (perfil leve), um quadro sim e outro não, e no outro só a rotação da cabeça
+    // é refeita sobre a última imagem (a cabeça continua lisa)
+    var drawWorld = !mono || !PROFILE.halfRate || R.ema < 21 || R.frame % 2 === 0 || !R.rt;
+    if (drawWorld) { sharpen(renderer, scene, tNow); applyFog(scene); }
+    // a lógica do jogo usa as matrizes de mundo: atualizadas todo quadro, mesmo no quadro só reprojetado
+    freezeStatic(scene, tNow);
     scene.updateMatrixWorld();
     headWorld(camera);
     ui.update(tNow, camera);
     var keepScene = scene.matrixWorldAutoUpdate, keepClear = renderer.autoClear, keepScissor = renderer.getScissorTest();
     var cc = renderer.getClearColor(tmp.clear || (tmp.clear = new (T().Color)())), ca = renderer.getClearAlpha();
+    var near = camera.near || 0.05, far = PROFILE.far ? Math.min(camera.far || 1000, PROFILE.far + 2) : (camera.far || 1000);
     try {
+      scene.matrixWorldAutoUpdate = false;          // a cena já foi atualizada uma vez para os dois olhos
+      if (mono && drawWorld) {
+        var e0 = F.eyes[0], wv = e0.w * (1 + 2 * RT_MARGIN), hv = e0.h * (1 + 2 * RT_MARGIN);
+        var pw = Math.max(16, Math.round(wv * R.ratio)), ph = Math.max(16, Math.round(hv * R.ratio)), key = pw + 'x' + ph;
+        if (R.rtKey !== key) {
+          if (R.rt) R.rt.dispose();
+          R.rt = new (T().WebGLRenderTarget)(pw, ph, { depthBuffer: true, stencilBuffer: false });
+          R.rtKey = key;
+        }
+        var mc = R.mono;
+        mc.matrixWorld.copy(tmp.headM);
+        mc.matrixWorldInverse.copy(mc.matrixWorld).invert();
+        A.projection(e0.focal, wv, hv, near, far, mc.projectionMatrix.elements);
+        mc.projectionMatrixInverse.copy(mc.projectionMatrix).invert();
+        mc.layers.mask = camera.layers.mask;
+        renderer.setRenderTarget(R.rt);
+        renderer.setScissorTest(false);
+        renderer.autoClear = true;
+        renderer.render(scene, mc);
+        R.qRender.copy(tmp.headQ);
+        R.worldFrames++;
+      }
       // fora dos olhos, preto (o launcher desenha a máscara das lentes por cima)
       renderer.setRenderTarget(null);
       renderer.setScissorTest(false);
@@ -329,8 +646,15 @@
       renderer.setViewport(0, 0, innerWidth, innerHeight);
       renderer.clear(true, true, true);
       renderer.setClearColor(cc, ca);
-      scene.matrixWorldAutoUpdate = false;          // a cena já foi atualizada uma vez para os dois olhos
-      var near = camera.near || 0.05, far = camera.far || 1000;
+      if (mono) {
+        var cp = R.comp, u = cp.mat.uniforms;
+        // pixel do olho agora → cabeça de quando o mundo foi desenhado
+        cp.q.copy(R.qRender).invert().multiply(tmp.headQ);
+        u.rot.value.setFromMatrix4(cp.m4.makeRotationFromQuaternion(cp.q));
+        u.tex.value = R.rt.texture;
+        u.d0.value = TUNING.convergence;
+        R.compFrames++;
+      }
       for (var i = 0; i < F.eyeCount; i++) {
         var e = F.eyes[i], ec = R.eyes[i];
         ec.matrixWorld.copy(tmp.headM).multiply(tmp.m2.makeTranslation(e.offset, 0, 0));
@@ -343,7 +667,13 @@
         renderer.setScissor(e.x, y, e.w, e.h);
         renderer.setScissorTest(true);
         renderer.autoClear = true;
-        renderer.render(scene, ec);
+        if (mono) {
+          var uu = R.comp.mat.uniforms;
+          uu.fe.value.set(2 * e.focal / e.w, 2 * e.focal / e.h);
+          uu.fr.value.set(2 * e.focal / (e.w * (1 + 2 * RT_MARGIN)), 2 * e.focal / (e.h * (1 + 2 * RT_MARGIN)));
+          uu.off.value = e.offset;
+          renderer.render(R.comp.scene, R.comp.cam);
+        } else renderer.render(scene, ec);
         if (ui.scene.children.length) {
           renderer.autoClear = false;
           renderer.clearDepth();
@@ -396,7 +726,26 @@
     handBusy: function (i) { var p = pointers[i]; return !!(p && (p.hit || p.down)); }
   };
   var pointers = [null, null];
-  var kb = null, chooser = null, bar = null;
+  var kb = null, chooser = null, bar = null, hint = null, hintState = { until: 0, done: false };
+
+  /** Dica das primeiras partidas: como correr com o assistente e onde fica o menu. */
+  function drawHint() {
+    var W = 900, Hh = 250, g = hint.ctx;
+    hint.canvas.width = W; hint.canvas.height = Hh; hint.tex.dispose();
+    var t = T(); hint.tex = new t.CanvasTexture(hint.canvas); hint.tex.colorSpace = 'srgb'; hint.mesh.material.map = hint.tex; hint.mesh.material.needsUpdate = true;
+    g.fillStyle = 'rgba(12,22,16,0.9)'; roundRect(g, 0, 0, W, Hh, 22); g.fill();
+    g.strokeStyle = '#a3bc83'; g.lineWidth = 4; roundRect(g, 2, 2, W - 4, Hh - 4, 22); g.stroke();
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    var line = function (txt, size, color, y) {
+      for (var px = size; px > 12; px--) { g.font = px + 'px GillaPixel, Silkscreen, monospace'; if (g.measureText(txt).width <= W - 56) break; }
+      g.fillStyle = color; g.fillText(txt, W / 2, y);
+    };
+    line('ASSISTENTE DE CORRIDA', 34, '#f2e7a3', 50);
+    line('Olhe para frente e abaixe as mãos com força.', 26, '#e7edcb', 108);
+    line('Cada descida é uma passada; as duas juntas correm mais.', 26, '#e7edcb', 148);
+    line('Menu: palma direita virada para o rosto, segurando a pinça', 21, '#b9caa8', 204);
+    hint.tex.needsUpdate = true; hint.pxW = W; hint.pxH = Hh;
+  }
 
   ui.init = function (t) {
     if (this.ready) return;
@@ -406,6 +755,7 @@
     this.bar = bar = makePanel(t, 'bar');
     kb = makePanel(t, 'keyboard'); kb.open = false;
     chooser = makePanel(t, 'chooser'); chooser.open = false;
+    hint = makePanel(t, 'hint');
     for (var i = 0; i < 2; i++) pointers[i] = makePointer(t, i);
     ui.frame = makeFrame(t);
     var dirty = function () { mirror.dirty = true; barState.dirty = true; };
@@ -806,20 +1156,25 @@
   function intersect(p, origin, dir) {
     if (!p.mesh.visible) return null;
     var m = p.mesh, inv = tmp.inv || (tmp.inv = new (T().Matrix4)());
+    if (!tmp.io) { tmp.io = new (T().Vector3)(); tmp.id = new (T().Vector3)(); }
     inv.copy(m.matrixWorld).invert();
-    var o = origin.clone().applyMatrix4(inv), d = origin.clone().add(dir).applyMatrix4(inv).sub(o);
+    var o = tmp.io.copy(origin).applyMatrix4(inv), d = tmp.id.copy(origin).add(dir).applyMatrix4(inv).sub(o);
     if (Math.abs(d.z) < 1e-6) return null;
     var s = -o.z / d.z;
     if (s <= 0) return null;
     var x = o.x + d.x * s, y = o.y + d.y * s;
     if (x < -0.5 || x > 0.5 || y < -0.5 || y > 0.5) return null;
-    return { panel: p, u: x + 0.5, v: 0.5 - y, dist: s };
+    var hit = p.hitObj || (p.hitObj = {});
+    hit.panel = p; hit.u = x + 0.5; hit.v = 0.5 - y; hit.dist = s;
+    return hit;
   }
 
-  function clientOf(hit) {
+  function clientOf(hit, out) {
     var p = hit.panel;
-    if (p.kind === 'modal') return { x: p.crop.x + hit.u * p.crop.w, y: p.crop.y + hit.v * p.crop.h };
-    return { x: hit.u * p.pxW, y: hit.v * p.pxH };
+    out = out || {};
+    if (p.kind === 'modal') { out.x = p.crop.x + hit.u * p.crop.w; out.y = p.crop.y + hit.v * p.crop.h; }
+    else { out.x = hit.u * p.pxW; out.y = hit.v * p.pxH; }
+    return out;
   }
 
   var INTERACTIVE = { BUTTON: 1, A: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1, LABEL: 1, SUMMARY: 1 };
@@ -912,21 +1267,28 @@
 
   function updatePointer(i, hand, panels, tNow) {
     var P = pointers[i], t = T();
-    var dirW = new t.Vector3(hand.ray.d[0], hand.ray.d[1], hand.ray.d[2]).applyQuaternion(tmp.headQ).normalize();
+    if (!P.v) P.v = { dir: new t.Vector3(), from: new t.Vector3(), to: new t.Vector3(), seg: new t.Vector3(), x: new t.Vector3(), z: new t.Vector3(), m: new t.Matrix4(), c: { x: 0, y: 0 } };
+    var V = P.v;
+    var dirW = V.dir.set(hand.ray.d[0], hand.ray.d[1], hand.ray.d[2]).applyQuaternion(tmp.headQ).normalize();
     var best = null;
     for (var k = 0; k < panels.length; k++) { var h = intersect(panels[k], tmp.headP, dirW); if (h && (!best || h.dist < best.dist)) best = h; }
+    if (best) { var bh = P.best || (P.best = {}); bh.panel = best.panel; bh.u = best.u; bh.v = best.v; bh.dist = best.dist; best = bh; }
     P.hit = best;
     var pinch = hand.pinch;
     // laser: do começo visível do ponteiro até o painel
-    var from = new t.Vector3(hand.ray.o[0], hand.ray.o[1], hand.ray.o[2]).applyMatrix4(tmp.headM);
+    var from = V.from.set(hand.ray.o[0], hand.ray.o[1], hand.ray.o[2]).applyMatrix4(tmp.headM);
     if (best) {
-      var to = tmp.headP.clone().addScaledVector(dirW, best.dist / dirW.dot(dirW));
-      to = best.panel.mesh.localToWorld(new t.Vector3(best.u - 0.5, 0.5 - best.v, 0));
+      var to = best.panel.mesh.localToWorld(V.to.set(best.u - 0.5, 0.5 - best.v, 0));
       var len = from.distanceTo(to);
       P.laser.visible = len > 0.03;
       P.laser.position.copy(from).add(to).multiplyScalar(0.5);
       P.laser.scale.set(0.004, len, 1);
-      P.laser.quaternion.setFromUnitVectors(tmp.yAxis, to.clone().sub(from).normalize());
+      // a faixa do laser fica de frente para a cabeça (senão some quando vista de lado)
+      var yv = V.seg.copy(to).sub(from).normalize();
+      var zv = V.z.copy(tmp.headP).sub(P.laser.position);
+      var xv = V.x.crossVectors(yv, zv);
+      if (xv.lengthSq() > 1e-10) { xv.normalize(); zv.crossVectors(xv, yv); P.laser.quaternion.setFromRotationMatrix(V.m.makeBasis(xv, yv, zv)); }
+      else P.laser.quaternion.setFromUnitVectors(tmp.yAxis, yv);
       P.laser.updateMatrixWorld(true);
       P.dot.visible = true;
       P.dot.position.copy(to);
@@ -936,7 +1298,7 @@
       P.dot.updateMatrixWorld(true);
     } else { P.laser.visible = false; P.dot.visible = false; }
 
-    var c = best ? clientOf(best) : null;
+    var c = best ? clientOf(best, V.c) : null;
     // pinça começando
     if (pinch && !P.down) {
       if (tNow - P.lastClick < 220) return;                 // nada de clique duplo sem querer
@@ -993,7 +1355,9 @@
     }
     // só passando por cima: destaque e som baixo
     var hover = null;
-    if (best && best.panel.kind === 'modal') { var hr = pick(mirror.root, c.x, c.y); hover = hr && interactiveOf(hr, mirror.root); }
+    if (best && best.panel.kind === 'modal') {
+      if ((R.frame + i) % 3 === 0) { var hr = pick(mirror.root, c.x, c.y); hover = hr && interactiveOf(hr, mirror.root); } else hover = P.hoverEl;
+    }
     if (best && best.panel.kind === 'keyboard') { var kk = hitIn(kb.hits, c); var key = kk ? kk.key : null; if (key !== kb.hover) { kb.hover = key; drawKeyboard(); } }
     if (hover !== P.hoverEl) { P.hoverEl = hover; if (hover) A.sfx('hover'); }
   }
@@ -1018,7 +1382,7 @@
     if (!this.ready) return;
     var modal = this.modal;
     // painel do jogo por cima
-    if (tNow - mirror.at > (mirror.dirty ? 110 : 400)) {
+    if (tNow - mirror.at > (mirror.dirty ? 110 : 400) * PROFILE.ui) {
       var root = topModal();
       mirror.at = tNow;
       if (root !== mirror.root) { mirror.root = root; modal.yaw = null; mirror.dirty = true; for (var i = 0; i < 2; i++) pointerRelease(i, true); }
@@ -1036,7 +1400,7 @@
       place(modal, wM, hM, d, -0.03, 0, 0.9);
     }
     // barra do HUD
-    if (tNow - barState.at > (barState.dirty ? 200 : 600)) {
+    if (tNow - barState.at > (barState.dirty ? 220 : 700) * PROFILE.ui) {
       barState.at = tNow;
       var items = modal.visible ? [] : collectBar(mirror.root);
       var key = items.map(function (it) { return it.label + (it.button ? '1' : '0'); }).join('|');
@@ -1050,6 +1414,15 @@
     kb.mesh.visible = kb.open; if (kb.open) { var kw = fitWidth(0.75, 0.9); place(kb, kw, kw * kb.pxH / kb.pxW, 0.75, -0.06, -0.15, 0.9); }
     chooser.mesh.visible = chooser.open;
     if (chooser.open) { var cw = fitWidth(0.9, 0.6), ch = cw * chooser.pxH / chooser.pxW, chm = fitHeight(0.9, 0.9); if (ch > chm) { cw *= chm / ch; ch = chm; } place(chooser, cw, ch, 0.9, -0.03, 0, 0.9); }
+    // dica das 3 primeiras partidas, 8 s depois de começar
+    if (!hintState.done && R.started) {
+      hintState.done = true;
+      var n = 0;
+      try { n = +(localStorage.getItem('gilla.aerion.hints') || 0); localStorage.setItem('gilla.aerion.hints', String(n + 1)); } catch (e) { }
+      if (n < 3 && RUN.level) { drawHint(); hintState.until = tNow + 8000; hint.yaw = null; }
+    }
+    hint.mesh.visible = tNow < hintState.until && !modal.visible && !kb.open && !chooser.open;
+    if (hint.mesh.visible) { var hw = fitWidth(1.1, 0.55); place(hint, hw, hw * hint.pxH / hint.pxW, 1.1, 0.12, 0, 0.8); }
     // ponteiros: só com algo da interface à vista (no resto da partida a visão fica limpa)
     var panels = [kb, chooser, modal, bar].filter(function (p) { return p.mesh.visible; });
     for (var h = 0; h < 2; h++) {
@@ -1112,5 +1485,5 @@
   }
   A.on('frame', function () { if (A.launcher >= 2) wireExit(); });
 
-  AER.debug = { ui: ui, mirror: mirror, pointers: pointers, hands: hands, R: R, recenter: recenter, voice: voice, topModal: topModal, tmp: tmp, kb: function () { return kb; }, bar: function () { return bar; } };
+  AER.debug = { RUN: RUN, FZ: FZ, PROFILE: function () { return PROFILE; }, handOrientation: function (h, side, q) { handTemps(T()); return handOrientation(h, side, q); }, ui: ui, mirror: mirror, pointers: pointers, hands: hands, R: R, recenter: recenter, voice: voice, topModal: topModal, tmp: tmp, kb: function () { return kb; }, bar: function () { return bar; } };
 })();
