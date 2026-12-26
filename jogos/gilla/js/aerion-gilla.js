@@ -25,8 +25,10 @@
 
   // Valores de ajuste. Nenhum foi calibrado num aparelho: são o ponto de partida.
   var TUNING = {
-    armGain: 1.18,          // distância cabeça→mão no jogo / real (alcance do Gilla, que é baixo: olhos a ~0,9 m)
-    armMax: 1.05,           // m, distância máxima cabeça→mão no jogo
+    armGain: 1.38,          // distância cabeça→mão no jogo / real (alcance do Gilla, que é baixo: olhos a ~0,9 m)
+    armMax: 1.20,           // m, distância máxima cabeça→mão no jogo
+    armLength: 1.14,        // alonga os dois segmentos sem ampliar a mão
+    fovScale: 1.09,         // abre a visão sem mudar a calibração da câmera de rastreio
     leanMax: 0.35,          // m, quanto o 6DoF pode deslocar a cabeça em relação ao corpo
     maxPush: 4.0,           // m/s, teto do empurrão de uma mão (o modo VR antigo do jogo usava 2,8)
     jumpGuard: 0.32,        // m, salto de uma mão num quadro que é tratado como falha do rastreio
@@ -219,7 +221,7 @@
     if (H) return H;
     H = { w: new t.Vector3(), a: new t.Vector3(), b: new t.Vector3(), m: new t.Vector3(), o: new t.Vector3(), s: new t.Vector3(), s2: new t.Vector3(),
       n: new t.Vector3(), z: new t.Vector3(), p: new t.Vector3(), q: new t.Vector3(), r: new t.Vector3(), d1: new t.Vector3(), d2: new t.Vector3(),
-      local: new t.Vector3(), mat: new t.Matrix4(), obs: new t.Quaternion(), rel: new t.Quaternion(), twist: new t.Quaternion(), swing: new t.Quaternion(),
+      observed: new t.Quaternion(), local: new t.Vector3(), mat: new t.Matrix4(), obs: new t.Quaternion(), rel: new t.Quaternion(), twist: new t.Quaternion(), swing: new t.Quaternion(),
       axis: new t.Vector3(0, 0, -1) };
     NEUTRAL = new t.Quaternion().setFromRotationMatrix(new t.Matrix4().makeBasis(new t.Vector3(-1, 0, 0), new t.Vector3(0, 0, -1), new t.Vector3(0, -1, 0)));
     NEUTRAL_INV = NEUTRAL.clone().invert();
@@ -248,7 +250,9 @@
     // somar (sem isso, numa das mãos os dois se anulavam e o giro do pulso ficava preso no ruído)
     if (H.s2.lengthSq() > 1e-8) { H.s2.normalize(); if (H.s2.dot(s) < 0) H.s2.negate(); s.add(H.s2); }
     if (s.lengthSq() < 1e-8) return out.copy(NEUTRAL);
-    var a = H.z.crossVectors(s, o).normalize();
+    var a = H.z.crossVectors(s, o);
+    if (a.lengthSq() < 1e-5) return out.copy(NEUTRAL);
+    a.normalize();
     s.crossVectors(o, a).normalize();
     H.mat.makeBasis(s, o, a);
     out.setFromRotationMatrix(H.mat);
@@ -287,10 +291,11 @@
   function hand(i, dt, player, camera) {
     var t = mats();
     var F = A.frame, h = inputHand(i), st = hands[i];
-    if (!t || !A.live || !player || !camera || F.systemUi || ui.blocksHands()) { st.firstAt = -1; return null; }
+    if (!t || !A.live || !player || !camera || F.systemUi || ui.blocksHands()) { st.firstAt = -1; st.grip=null; return null; }
     handTemps(t);
     var tNow = now();
     if (!h) {
+      st.grip=null;
       // uma piscada curta do rastreio: o braço fica onde estava, sem empurrar
       if (st.out && tNow - st.seenAt < 150) { st.out.drive = false; return st.out; }
       st.firstAt = -1;
@@ -311,12 +316,18 @@
     var jump = st.last.distanceTo(local) > TUNING.jumpGuard;
     if (jump) st.guardUntil = tNow + 140;
     st.last.copy(local);
-    o.target.copy(local);
+    if (jump || st.firstAt === tNow) o.target.copy(local);
+    else o.target.lerp(local, 1-Math.exp(-dt*(o.target.distanceToSquared(local) > 0.0025 ? 65 : 34)));
     // orientação: no primeiro quadro de cada geração vai a pose neutra (palma para baixo, dedos para frente) para o jogo
     // tirar a referência dela; depois, a rotação medida em relação a ela
     var g = generation * 64 + (st.firstAt | 0) % 64;
     if (st.gen !== g) { st.gen = g; o.orientation.copy(tmp.headQ).multiply(NEUTRAL); }
-    else handOrientation(h, i, o.orientation).premultiply(tmp.headQ);
+    else {
+      var measured = handOrientation(h, i, H.observed).premultiply(tmp.headQ);
+      // Filtra a tremedeira perto do rosto sem prender uma virada rápida de pulso.
+      var speed = o.orientation.angleTo(measured) > 0.28 ? 54 : 28;
+      o.orientation.slerp(measured, 1-Math.exp(-speed*dt));
+    }
     o.generation = g;
     o.stamp = tNow;
     var c = o.curls;
@@ -325,6 +336,85 @@
     o.drive = tNow - st.firstAt > TUNING.settleMs && tNow > st.guardUntil && !jump && !ui.handBusy(i) && !h.lost;
     return o;
   }
+
+  // Reserve 15 posições na entrada para que a câmera não nasça dentro de outro avatar.
+  AER.sandboxSpawn = function (spawn, net) {
+    if (!AER.on || !net.connected) return spawn;
+    var slot = Math.max(0,(net.getState().id|0)-1) % 15;
+    var pos = spawn.clone();
+    pos.x += [0,1,-1,2,-2][slot%5]*0.85;
+    pos.z += Math.floor(slot/5)*0.85;
+    return pos;
+  };
+
+  // Alongue os ossos que ligam cotovelo e pulso e mantenha os comprimentos do IK em sincronia.
+  AER.prepareArms = function (arms) {
+    var factor = AER.on ? TUNING.armLength : 1;
+    for (var i=0; i<arms.length; i++) {
+      var arm=arms[i], st=hands[i];
+      arm.wallPoint=null;
+      st.grabbing=false;
+      if (!AER.on || !A.live || A.frame.systemUi || ui.blocksHands()) st.grip=null;
+      if ((arm.aerionScale || 1) === factor) continue;
+      var k = factor / (arm.aerionScale || 1);
+      arm.aerionScale=factor;
+      arm.lower.position.multiplyScalar(k); arm.hand.position.multiplyScalar(k);
+      arm.a*=k; arm.b*=k;
+      arm.upper.updateWorldMatrix(true,true);
+      if (arm.poseCache) arm.poseCache.clear();
+    }
+  };
+
+  // Fixe a mão no primeiro obstáculo vertical entre o ombro e a palma.
+  // A distância de captura é limitada pelo braço e a pinça pertence à interface quando há um painel.
+  AER.wall = function(i,arm,pose,world,player,allowed) {
+    var st=hands[i], p=pointers[i], h=inputHand(i);
+    if (!allowed || ui.blocksHands() || A.frame.systemUi || !world || !world.bvh || !h || h.lost || !A.live ||
+        !pose.pinch || !h.pinch || (p && (p.hit || (p.down && p.panel))) ||
+        st.firstAt<0 || now()-st.firstAt<TUNING.settleMs || now()<st.guardUntil) {
+      st.grip=null; return;
+    }
+    var t=T(), w=st.wall || (st.wall={
+      ray:new t.Ray(), anchor:new t.Vector3(), delta:new t.Vector3(),
+      wrist:new t.Vector3(), offset:new t.Vector3()
+    });
+    var origin=arm.upper.getWorldPosition(w.ray.origin);
+    var wrist=w.wrist.copy(pose.target).applyMatrix4(player.matrixWorld);
+    var reach=arm.a+arm.b-0.006;
+    if (st.grip!==world) {
+      var dir=w.ray.direction.copy(wrist).sub(origin), dist=dir.length();
+      if (dist<0.08) return;
+      dir.normalize();
+      var hit=world.bvh.raycastFirst(w.ray,2,0.03,Math.min(dist+0.105,reach+0.045));
+      if (!hit || Math.abs(hit.face.normal.y)>0.5) return;
+      w.anchor.copy(hit.point).addScaledVector(dir,-0.046);
+      w.offset.copy(w.anchor).sub(wrist);
+      st.grip=world;
+    }
+    w.delta.copy(w.anchor).sub(wrist).sub(w.offset);
+    if (w.delta.lengthSq()>0.45*0.45 || origin.distanceTo(w.anchor)>reach+0.06) {
+      st.grip=null; return;
+    }
+    arm.wallPoint=w.anchor;
+    arm.target.copy(w.anchor); player.worldToLocal(arm.target);
+    arm.previous.copy(arm.target);
+    st.grabbing=true;
+  };
+  function holdWall(arms,vel) {
+    var n=0;
+    for (var i=0; i<arms.length; i++) {
+      var st=hands[i];
+      if (!st.grabbing || !arms[i].wallPoint) { st.grip=null; continue; }
+      if (!n) vel.set(0,0,0);
+      n++;
+      vel.add(st.wall.delta);
+    }
+    if (!n) return false;
+    // Puxar a mão para baixo ergue o corpo. A colisão do mundo continua ativa.
+    if (vel.lengthSq()<0.000064*n*n) vel.set(0,0,0);
+    else vel.multiplyScalar(13/n).clampLength(0,2.45);
+    return true;
+  };
 
   // ---------------------------------------------------------------- assistente de corrida
   // Com a câmera do celular no visor, a mão some assim que desce para empurrar o chão. O assistente lê o gesto de correr:
@@ -362,7 +452,8 @@
   A.on('frame', trackStrokes);
 
   /** Chamado pelo loop do jogo depois do motor dele e antes de mover o Gilla. `vel` é a velocidade do jogo (m/s, mundo). */
-  function assist(dt, vel, grounded) {
+  function assist(dt, vel, grounded, yaw, arms) {
+    if (arms && holdWall(arms,vel)) { RUN.run = 0; RUN.active = false; return; }
     if (!RUN.level || !vel || A.frame.systemUi || ui.blocksHands() || !tmp.ready) { RUN.run = 0; RUN.active = false; return; }
     var tNow = now();
     if (grounded) RUN.groundMs = tNow;
@@ -397,6 +488,16 @@
       pane.prepend(b);
       return b;
     };
+    var visor = row('aerionVisor','Lente do visor · ',function(){
+      A.cycleVisor();
+      visorLabel();
+      mirror.dirty = true;
+    });
+    function visorLabel(){
+      visor.querySelector('strong').textContent='Lente do visor · '+A.visorName();
+      visor.querySelector('small').textContent = A.frame.visorAuto ? ' · automático' : ' · trocar';
+    }
+    visorLabel();
     var sides = row('aerionSides','Lado das mãos',function(){
       releaseAll();
       swapSides = !swapSides;
@@ -517,6 +618,10 @@
   function applyFog(scene) {
     if (!PROFILE.far) return;
     var t = T(), f = scene.fog;
+    if (f && f.isFog && (!Number.isFinite(f.near) || !Number.isFinite(f.far) || f.far <= f.near)) {
+      f.near = PROFILE.fogNear; f.far = PROFILE.far;
+    }
+    if (G() && G().sandbox && G().sandbox.active) return;
     if (f && f !== R.fogApplied) {
       if (f.isFogExp2) {
         // neblina exponencial do jogo (lobby: 0,032): engrossada só o bastante para cobrir 95% no fim da visão, sem estalo
@@ -641,6 +746,7 @@
     var s = renderer.getSize(tmp.size || (tmp.size = new (T().Vector2)()));
     if (Math.abs(s.x - innerWidth) > 1 || Math.abs(s.y - innerHeight) > 1) renderer.setSize(innerWidth, innerHeight);
     if (!mats()) return;
+    for (var j=0; j<F.eyeCount; j++) F.eyes[j].viewFocal = F.eyes[j].focal / TUNING.fovScale;
     var mono = PROFILE.mono && R.comp && F.eyeCount === 2;
     sharpen(renderer, scene, tNow);
     applyFog(scene);
@@ -651,11 +757,12 @@
     var keepScene = scene.matrixWorldAutoUpdate, keepClear = renderer.autoClear, keepScissor = renderer.getScissorTest();
     var cc = renderer.getClearColor(tmp.clear || (tmp.clear = new (T().Color)())), ca = renderer.getClearAlpha();
     var near = camera.near || 0.05, far = PROFILE.far ? Math.min(camera.far || 1000, PROFILE.far + 2) : (camera.far || 1000);
+    if (G() && G().sandbox && G().sandbox.active) far = Math.min(camera.far || 1000,87);
     try {
       scene.matrixWorldAutoUpdate = false;          // a cena já foi atualizada uma vez para os dois olhos
       if (mono) {
         var e0 = F.eyes[0];
-        RT_MARGIN = Math.max(0.04, Math.abs(e0.offset)*e0.focal/(e0.w*TUNING.convergence)+0.01);
+        RT_MARGIN = Math.max(0.04, Math.abs(e0.offset)*e0.viewFocal/(e0.w*TUNING.convergence)+0.01);
         var wv = e0.w * (1 + 2 * RT_MARGIN), hv = e0.h * (1 + 2 * RT_MARGIN);
         var pw = Math.max(16, Math.round(wv * R.ratio)), ph = Math.max(16, Math.round(hv * R.ratio)), key = pw + 'x' + ph;
         if (R.rtKey !== key) {
@@ -666,7 +773,7 @@
         var mc = R.mono;
         mc.matrixWorld.copy(tmp.headM);
         mc.matrixWorldInverse.copy(mc.matrixWorld).invert();
-        A.projection(e0.focal, wv, hv, near, far, mc.projectionMatrix.elements);
+        A.projection(e0.viewFocal, wv, hv, near, far, mc.projectionMatrix.elements);
         mc.projectionMatrixInverse.copy(mc.projectionMatrix).invert();
         mc.layers.mask = camera.layers.mask;
         renderer.setRenderTarget(R.rt);
@@ -693,7 +800,7 @@
         var e = F.eyes[i], ec = R.eyes[i];
         ec.matrixWorld.copy(tmp.headM).multiply(tmp.m2.makeTranslation(e.offset, 0, 0));
         ec.matrixWorldInverse.copy(ec.matrixWorld).invert();
-        A.projection(e.focal, e.w, e.h, near, far, ec.projectionMatrix.elements);
+        A.projection(e.viewFocal, e.w, e.h, near, far, ec.projectionMatrix.elements);
         ec.projectionMatrixInverse.copy(ec.projectionMatrix).invert();
         ec.layers.mask = camera.layers.mask;
         var y = innerHeight - e.y - e.h;
@@ -703,8 +810,8 @@
         renderer.autoClear = !mono;
         if (mono) {
           var uu = R.comp.mat.uniforms;
-          uu.fe.value.set(2 * e.focal / e.w, 2 * e.focal / e.h);
-          uu.fr.value.set(2 * e.focal / (e.w * (1 + 2 * RT_MARGIN)), 2 * e.focal / (e.h * (1 + 2 * RT_MARGIN)));
+          uu.fe.value.set(2 * e.viewFocal / e.w, 2 * e.viewFocal / e.h);
+          uu.fr.value.set(2 * e.viewFocal / (e.w * (1 + 2 * RT_MARGIN)), 2 * e.viewFocal / (e.h * (1 + 2 * RT_MARGIN)));
           uu.off.value = e.offset;
           renderer.render(R.comp.scene, R.comp.cam);
         } else renderer.render(scene, ec);
@@ -735,7 +842,7 @@
       document.body.append(c);
     }
     c.hidden = false;
-    var key = innerWidth + 'x' + innerHeight;
+    var key = [innerWidth,innerHeight,F.visor,F.eyes[0].x,F.eyes[0].y,F.eyes[0].w,F.lens.k].join('/');
     if (c.dataset.key === key) return;
     c.dataset.key = key;
     var k = devicePixelRatio || 1; c.width = innerWidth * k; c.height = innerHeight * k;
@@ -777,7 +884,7 @@
     line('ASSISTENTE DE CORRIDA', 34, '#f2e7a3', 50);
     line('Olhe para frente e abaixe as mãos com força.', 26, '#e7edcb', 108);
     line('Cada descida é uma passada; as duas juntas correm mais.', 26, '#e7edcb', 148);
-    line('Menu: palma direita virada para o rosto, segurando a pinça', 21, '#b9caa8', 204);
+    line(A.frame.compat ? 'Lente em Menu → Geral. Pinça na parede para segurar.' : 'Menu: palma direita virada para o rosto, segurando a pinça', 21, '#b9caa8', 204);
     hint.tex.needsUpdate = true; hint.pxW = W; hint.pxH = Hh;
   }
 
@@ -837,9 +944,10 @@
   }
 
   // -------- leitura dos painéis DOM do jogo
-  var MODALS = ['#boot', '#graphicsCompatibilityError', '#nameScreen', '#roomInvitation', '#appUpdateModal', '#computerPanel', '#appearancePanel',
+  var MODALS = ['#boot', '#graphicsCompatibilityError', '#nameScreen', '#roomInvitation', '#appUpdateModal', '#computerPanel', '#sandboxOnline', '#appearancePanel',
     '#monsterChooser', '#cover', '#tagsPanel', '#textChatPanel', '#sandboxToolsPanel', '#caveInventory', '#creatorCamera', '#sandboxHelp',
     '#accessoryHelp', '#tutorial', '[role=dialog]', '[aria-modal=true]'];
+  var CONTAINERS = MODALS.slice(0,-2).join(',');
   var NEVER = '#vrSetup,#vrLaunchPanel,#handSetup,#handDock,#homeVRButton,#vrStereoHUD,#touch-surface,#mobileControls,#aerionLensMask';
   var BAR_SKIP = NEVER + ',#actions,#voiceIndicator,#voiceTalk,#orbitMenu,#menuToggle';
   var STATUS = ['#matchHUD', '#caveStatus', '#protectionBadge', '#interactionHint p', '#testMessage', '#onlinePullHint', '#gillaReveals'];
@@ -860,7 +968,7 @@
       var list = document.querySelectorAll(MODALS[s]);
       for (var k = 0; k < list.length; k++) {
         var el = list[k];
-        if (el.parentElement && el.parentElement.closest && el.parentElement.closest(MODALS.slice(0, 17).join(','))) continue;
+        if (el.parentElement && el.parentElement.closest && el.parentElement.closest(CONTAINERS)) continue;
         if (!shown(el)) continue;
         var z = zOf(el);
         if (z > bestZ) { best = el; bestZ = z; }
@@ -1049,11 +1157,11 @@
   // -------- colocação no espaço
   /** Largura (m) que ocupa a fração `frac` da abertura horizontal do olho, a `dist` metros. */
   function fitWidth(dist, frac) {
-    var e = A.frame.eyes[0], fov = 2 * Math.atan(e.w / 2 / Math.max(1, e.focal));
+    var e = A.frame.eyes[0], fov = 2 * Math.atan(e.w / 2 / Math.max(1, e.viewFocal));
     return 2 * dist * Math.tan(Math.min(1.2, frac * fov) / 2);
   }
   function fitHeight(dist, frac) {
-    var e = A.frame.eyes[0], fov = 2 * Math.atan(e.h / 2 / Math.max(1, e.focal));
+    var e = A.frame.eyes[0], fov = 2 * Math.atan(e.h / 2 / Math.max(1, e.viewFocal));
     return 2 * dist * Math.tan(Math.min(1.2, frac * fov) / 2);
   }
   function cameraYaw() { tmp.v.set(0, 0, -1).applyQuaternion(tmp.headQ); return Math.atan2(-tmp.v.x, -tmp.v.z); }
@@ -1077,10 +1185,14 @@
   var barState = { dirty: true, at: 0, items: [], key: '' };
   function collectBar(modalRoot) {
     var items = [], list = document.querySelectorAll('body button, body [role=button]');
+    // O launcher 4.21.3 não envia a ação de abrir o menu do jogo.
+    var menu = document.getElementById('menuToggle');
+    if (A.frame.compat && menu && !menu.disabled && R.started)
+      items.push({el:menu,label:'Menu',button:true});
     for (var k = 0; k < list.length && items.length < 9; k++) {
       var el = list[k];
       if (el.disabled || (modalRoot && modalRoot.contains(el)) || el.closest(BAR_SKIP)) continue;
-      if (el.closest(MODALS.slice(0, 17).join(','))) continue;
+      if (el.closest(CONTAINERS)) continue;
       if (!shown(el)) continue;
       var label = (el.innerText || el.getAttribute('aria-label') || el.title || '').replace(/\s+/g, ' ').trim();
       if (!label) continue;
@@ -1301,6 +1413,10 @@
 
   function updatePointer(i, hand, panels, tNow) {
     var P = pointers[i], t = T();
+    if (hands[i].grabbing) {
+      pointerRelease(i,true); P.hit = null; P.laser.visible = P.dot.visible = false;
+      return;
+    }
     if (!P.v) P.v = { dir: new t.Vector3(), from: new t.Vector3(), to: new t.Vector3(), seg: new t.Vector3(), x: new t.Vector3(), z: new t.Vector3(), m: new t.Matrix4(), c: { x: 0, y: 0 } };
     var V = P.v;
     var dirW = V.dir.set(hand.ray.d[0], hand.ray.d[1], hand.ray.d[2]).applyQuaternion(tmp.headQ).normalize();
@@ -1375,6 +1491,7 @@
       if (scrolled || ranged || !quick) return;
       if (panel && panel.kind === 'modal' && el2) { A.sfx('tap'); activate(el2, cx, cy); return; }
       if (panel && panel.kind === 'bar') {
+        if (barEl && barEl.id === 'menuToggle' && G() && G().ui) { G().ui.openPanel(); return; }
         if (barEl && barEl.isConnected && !barEl.disabled) { A.sfx('tap'); fire(barEl, 'pointerdown', 0, 0, i); fire(barEl, 'pointerup', 0, 0, i); barEl.click(); }
         return;
       }

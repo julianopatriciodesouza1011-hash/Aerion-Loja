@@ -74,6 +74,8 @@
   // ---------------- ponte 2 ----------------
   function readV2(p) {
     frame.version = 2; frame.compat = false;
+    frame.visorAuto = true;
+    frame.visor = known(p.visor) ? p.visor : null;
     frame.t = finite(p.t, 0);
     var sw = finite(p.screen && p.screen[0], innerWidth), sh = finite(p.screen && p.screen[1], innerHeight);
     frame.screen.w = sw; frame.screen.h = sh; frame.screen.density = finite(p.screen && p.screen[2], 1);
@@ -133,7 +135,29 @@
 
   // ---------------- ponte 1 (compatibilidade) ----------------
   var v1Pinch = [false, false];
-  function readV1(pk, mode, talking) {
+  // Perfis de Visor.kt e VisorWindow.swift. O pacote antigo não contém o visor.
+  var visors = {
+    shinecon: { name: 'Shinecon', barrel: LENS.barrelK },
+    vrbox: { name: 'VR Box', sep: 65, side: 60, bottom: 0, barrel: 0.1525 },
+    cardboard: { name: 'Google Cardboard', sep: 63.9, side: 52.4, bottom: 32, barrel: 0.122 }
+  };
+  var chosen = 'shinecon';
+  function known(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(visors, id); }
+  try {
+    var saved = localStorage.getItem('gilla.aerion.visor');
+    if (known(saved)) chosen = saved;
+  } catch (_) {}
+  function pointsPerMm(h) {
+    var d = devicePixelRatio || 1;
+    if (/iPhone|iPod/.test(UA)) {
+      var px = Math.round(Math.min(screen.width, screen.height) * d);
+      var ppi = d < 2.5 ? 326 : px === 1080 ? (Math.round(Math.max(screen.width, screen.height)*d) === 1920 ? 401 : 476) : 460;
+      return ppi / (25.4*d);
+    }
+    // Android não expõe o dpi físico ao WebView. Use a densidade nominal ou o fallback do launcher.
+    return /Android/.test(UA) && h >= 300 && h <= 540 ? 160/25.4 : h/68;
+  }
+  function readV1(pk, mode, talking, optical) {
     frame.version = 1; frame.compat = true;
     frame.t = now() / 1000;
     var w = innerWidth, h = innerHeight;
@@ -142,6 +166,23 @@
     var sep = w * LENS.separation, side = Math.max(1, Math.floor(Math.min(h * LENS.sizeOfHeight, sep * LENS.fillOfSeparation)));
     var cy = h * (1 - LENS.bottomMargin) - side / 2, top = Math.max(0, Math.round(cy - side / 2));
     var lx = Math.round(w / 2 - sep / 2 - side / 2), rx = Math.round(w / 2 + sep / 2 - side / 2);
+    var automatic = !!(optical && known(optical.visor));
+    frame.visorAuto = automatic;
+    frame.visor = automatic ? optical.visor : chosen;
+    var model = visors[frame.visor];
+    frame.lens.k = model.barrel;
+    frame.lens.s = model.sep ? 1/(1-model.barrel) : LENS.barrelS;
+    if (model.sep) {
+      var mm = automatic ? finite(optical.perMm,0) : 0;
+      if (!(mm > 0)) mm = pointsPerMm(h);
+      mm = Math.min(mm, w/(model.sep+model.side), h*0.98/model.side);
+      sep = model.sep * mm;
+      side = Math.max(1, Math.floor(Math.min(model.side*mm, sep*LENS.fillOfSeparation)));
+      cy = model.bottom ? h-model.bottom*mm : h/2;
+      top = Math.round(Math.max(0,Math.min(h-side,cy-side/2)));
+      lx = Math.max(0,Math.round((w-sep-side)/2));
+      rx = Math.min(w-side,Math.round((w+sep-side)/2));
+    }
     var aspect = finite(pk[4], 4 / 3);
     var imgAspect = Math.max(aspect, 1 / Math.max(aspect, 1e-3));      // lado maior / menor da imagem
     // XrScene: focal = 0,5·lado maior em pontos / tan(fov/2), com a imagem cobrindo o olho quadrado
@@ -207,6 +248,13 @@
   // ---------------- entrada do launcher ----------------
   var B = {
     uaVersion: uaVersion,
+    visorName: function () { return frame.visor ? visors[frame.visor].name : 'Launcher'; },
+    cycleVisor: function () {
+      if (frame.visorAuto) return;
+      chosen = chosen === 'shinecon' ? 'vrbox' : chosen === 'vrbox' ? 'cardboard' : 'shinecon';
+      frame.visor = chosen;
+      try { localStorage.setItem('gilla.aerion.visor',chosen); } catch (_) {}
+    },
     /** 0 = nenhum quadro ainda; 1 = só a ponte antiga; 2 = ponte nova. */
     launcher: 0,
     lastAt: -Infinity,
@@ -248,7 +296,7 @@
   window.aerionFrame = function (pk, mode, talking, v2) {
     try {
       if (v2 && typeof v2 === 'object' && v2.v >= 2) { readV2(v2); B.launcher = 2; }
-      else if (Array.isArray(pk)) { readV1(pk, mode, talking); B.launcher = Math.max(B.launcher, 1); }
+      else if (Array.isArray(pk)) { readV1(pk, mode, talking, v2); B.launcher = Math.max(B.launcher, 1); }
       else return 1;
       B.lastAt = now(); B.frames++;
       emit('frame', frame);
