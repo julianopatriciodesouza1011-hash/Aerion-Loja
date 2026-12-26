@@ -55,8 +55,8 @@
   // 1024), o mundo desenhado uma vez por quadro e composto nos dois olhos, distância de visão curta com neblina, resolução
   // adaptativa. "completo": estéreo de verdade (dois desenhos), visão longe, edição normal. Escolha no menu do jogo.
   var PROFILES = {
-    leve: { mono: true, start: 1.0, max: 1.0, far: 36, fogNear: 14, aniso: 2, halfRate: true, faces: true, ui: 2 },
-    completo: { mono: false, start: 1.0, max: 1.0, far: 0, fogNear: 0, aniso: 4, halfRate: false, faces: false, ui: 1 }
+    leve: { mono: true, start: 1.0, max: 1.0, far: 36, fogNear: 14, aniso: 2, faces: true, ui: 2 },
+    completo: { mono: false, start: 1.0, max: 1.0, far: 0, fogNear: 0, aniso: 4, faces: false, ui: 1 }
   };
   var profileName = 'leve';
   try { if (localStorage.getItem('gilla.aerion.graphics') === 'completo') profileName = 'completo'; } catch (e) { }
@@ -134,7 +134,11 @@
 
   // ---------------------------------------------------------------- estado por quadro
   var lastFrameAt = 0;
+  var meter = {start:0, frames:0, packets:0, hands:0};
+  AER.rates = {game:0, bridge:0, withHands:0};
   A.on('frame', function (F) {
+    meter.packets++;
+    if ((F.hands[0] && !F.hands[0].lost) || (F.hands[1] && !F.hands[1].lost)) meter.hands++;
     if (!aerion) enterAerion();
     lastFrameAt = now();
     AER.on = true;
@@ -276,9 +280,13 @@
    * Chamado pelo loop do jogo para cada braço (0 = esquerdo). Devolve o alvo da mão no espaço do jogador e a orientação,
    * no formato que o próprio jogo usa para mãos rastreadas, ou null (o braço volta ao repouso, sem empurrão).
    */
+  // O launcher atual entrega os rótulos opostos. Mantenha as coordenadas e os dedos juntos.
+  var swapSides = true;
+  try { swapSides = localStorage.getItem('gilla.swapSides') !== '0'; } catch (_) {}
+  function inputHand(i) { return A.frame.hands[swapSides ? 1-i : i]; }
   function hand(i, dt, player, camera) {
     var t = mats();
-    var F = A.frame, h = F.hands[i], st = hands[i];
+    var F = A.frame, h = inputHand(i), st = hands[i];
     if (!t || !A.live || !player || !camera || F.systemUi || ui.blocksHands()) { st.firstAt = -1; return null; }
     handTemps(t);
     var tNow = now();
@@ -335,7 +343,7 @@
     if (!RUN.level) return;
     var t = F.t, pitch = lookPitch(), facing = pitch > -0.65 && pitch < 0.5;
     for (var i = 0; i < 2; i++) {
-      var h = F.hands[i], pv = RUN.prev[i];
+      var h = inputHand(i), pv = RUN.prev[i];
       if (h) {
         var y = h.joints[1];
         if (!pv) { RUN.prev[i] = { t: t, y: y, vy: 0, strokeAt: -1e9, gone: false }; continue; }
@@ -389,6 +397,16 @@
       pane.prepend(b);
       return b;
     };
+    var sides = row('aerionSides','Lado das mãos',function(){
+      releaseAll();
+      swapSides = !swapSides;
+      for(var i=0;i<2;i++){hands[i]=handState(); RUN.prev[i]=null;}
+      generation++;
+      try {localStorage.setItem('gilla.swapSides',swapSides?'1':'0');}catch(_){}
+      sideLabel();
+    });
+    function sideLabel(){sides.querySelector('small').textContent=swapSides?'Correção ligada · toque para trocar':'Original do launcher · toque para trocar';}
+    sideLabel();
     var runNames = { 0: 'Desligado', 1: 'Normal', 1.5: 'Forte' };
     var gfx = row('aerionGraphics', 'Gráficos no Aerion', function () {
       var next = profileName === 'leve' ? 'completo' : 'leve';
@@ -402,6 +420,20 @@
       try { localStorage.setItem('gilla.aerion.run', String(RUN.level)); } catch (e) { }
       setRun();
     });
+    var rooms = row('aerionRooms','Criar ou entrar em sala',function(){
+      var g=G();
+      if (!g || !g.computerPanel) return;
+      g.ui.close();
+      requestAnimationFrame(function(){
+        g.computerPanel.open('aerion-menu');
+        if(!g.computerPanel.locked) {
+          rooms.querySelector('small').textContent='Indisponível aqui · volte ao lobby';
+          g.ui.openPanel();
+        }
+      });
+    });
+    (document.getElementById('menuPane-play') || pane).prepend(rooms);
+    rooms.querySelector('small').textContent='Deixe o código vazio para criar uma sala nova';
     var setRun = function () { run.querySelector('small').textContent = runNames[RUN.level] + ' · olhe para frente e abaixe as mãos com força para correr'; };
     setRun();
   }
@@ -411,7 +443,7 @@
 
   // ---------------------------------------------------------------- desenho nos olhos do launcher
   var R = { eyes: null, ui: null, ratio: 1, ratioAt: 0, lastT: 0, ema: 16.7, mask: null, started: false, frame: 0,
-    rt: null, rtKey: '', mono: null, comp: null, qRender: null, worldAt: 0, fogApplied: null, worldFrames: 0, compFrames: 0 };
+    rt: null, rtKey: '', mono: null, comp: null, fogApplied: null, worldFrames: 0, compFrames: 0 };
 
   function ensureRender(renderer) {
     var t = T();
@@ -419,7 +451,7 @@
     if (!t) return false;
     R.eyes = [0, 1].map(function () { var c = new t.PerspectiveCamera(); c.matrixAutoUpdate = false; c.matrixWorldAutoUpdate = false; return c; });
     R.mono = new t.PerspectiveCamera(); R.mono.matrixAutoUpdate = false; R.mono.matrixWorldAutoUpdate = false;
-    R.qRender = new t.Quaternion();
+
     R.ratio = nativeRatio() * PROFILE.start;
     renderer.setPixelRatio(R.ratio);
     AER.slowFaces = PROFILE.faces;
@@ -445,18 +477,18 @@
     R.lastT = tNow;
     var nat = nativeRatio(), max = nat * PROFILE.max, min = nat * TUNING.renderScaleMin;
     // carregando (tela de abertura, nome), os quadros são lentos por causa do download, não da cena
-    var started = !!(G() && G().getState && G().getState().started);
+    var started = R.started || !!(G() && G().getState && G().getState().started);
     if (!started || !R.started) {
       var want = nat * PROFILE.start;
       if (started) { R.started = true; R.ema = 16.7; R.ratioAt = tNow; }
       if (Math.abs(R.ratio - want) > 0.01) { R.ratio = want; renderer.setPixelRatio(want); renderer.setSize(innerWidth, innerHeight); }
       return;
     }
-    if (tNow - R.ratioAt < 2500) return;
+    if (tNow - R.ratioAt < (R.ema > 38 ? 600 : 2100)) return;
     var next = Math.min(R.ratio, max);
-    if (R.ema > 19 && next > min) next = Math.max(min, next - nat * 0.1);
-    else if (R.ema < 15.5 && next < max) next = Math.min(max, next + nat * 0.06);
-    if (Math.abs(next - R.ratio) > 0.01) { R.ratio = next; R.ratioAt = tNow; renderer.setPixelRatio(next); renderer.setSize(innerWidth, innerHeight); }
+    if (R.ema > 35 && next > min) next = Math.max(min, next - nat * 0.1);
+    else if (R.ema < 22 && next < max) next = Math.min(max, next + nat * 0.06);
+    if (Math.abs(next - R.ratio) > 0.01) { R.ratio = next; R.ratioAt = tNow; renderer.setPixelRatio(next); }
   }
 
   /** Anisotropia nas texturas da cena (o jogo deixa 1): uma vez por textura, conferido a cada 2 s para as que chegarem depois. */
@@ -569,13 +601,10 @@
   // -------- um desenho do mundo por quadro, composto nos dois olhos
   var COMP_VS = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
   var COMP_FS = [
-    'uniform sampler2D tex;uniform mat3 rot;uniform vec2 fe;uniform vec2 fr;uniform float off;uniform float d0;varying vec2 vUv;',
+    'uniform sampler2D tex;uniform vec2 fe;uniform vec2 fr;uniform float off;uniform float d0;varying vec2 vUv;',
     'void main(){',
-    // raio deste pixel no olho atual, até a distância de convergência; em volta do centro da cabeça; girado para a cabeça de
-    // quando o mundo foi desenhado (reprojeção da rotação); projetado no buffer
-    ' vec2 ndc=vUv*2.-1.;vec3 p=vec3(ndc.x/fe.x,ndc.y/fe.y,-1.)*d0+vec3(off,0.,0.);vec3 d=rot*p;',
-    ' if(d.z>-.0001){gl_FragColor=vec4(0.,0.,0.,1.);return;}',
-    ' vec2 uv=(d.xy/-d.z)*fr*.5+.5;',
+    // Mesma pose nos dois passes. Aplique a convergência no plano da imagem.
+    ' vec2 uv=((vUv*2.-1.)/fe+vec2(off/d0,0.))*fr*.5+.5;',
     ' if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.){gl_FragColor=vec4(0.,0.,0.,1.);return;}',
     ' gl_FragColor=texture2D(tex,uv);',
     ' #include <tonemapping_fragment>',
@@ -584,14 +613,14 @@
   function initComposite(t) {
     if (!t.ShaderMaterial || !t.WebGLRenderTarget || !t.OrthographicCamera) { PROFILE = PROFILES.completo; return; }
     var mat = new t.ShaderMaterial({ vertexShader: COMP_VS, fragmentShader: COMP_FS, depthTest: false, depthWrite: false,
-      uniforms: { tex: { value: null }, rot: { value: new t.Matrix3() }, fe: { value: new t.Vector2(1, 1) }, fr: { value: new t.Vector2(1, 1) }, off: { value: 0 }, d0: { value: 1.6 } } });
+      uniforms: { tex: { value: null }, fe: { value: new t.Vector2(1, 1) }, fr: { value: new t.Vector2(1, 1) }, off: { value: 0 }, d0: { value: 1.6 } } });
     var quad = new t.Mesh(new t.PlaneGeometry(2, 2), mat);
     quad.frustumCulled = false;
     var sc = new t.Scene(); sc.add(quad);
-    R.comp = { mat: mat, scene: sc, cam: new t.OrthographicCamera(-1, 1, 1, -1, 0, 1), m4: new t.Matrix4(), q: new t.Quaternion() };
+    R.comp = { mat: mat, scene: sc, cam: new t.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
   }
-  /** Margem do buffer além do olho (a reprojeção gira até ~9° sem mostrar borda; o deslocamento de cada olho cabe nela). */
-  var RT_MARGIN = 0.16;
+  /** Margem do buffer além do olho (o deslocamento de cada olho cabe nela). */
+  var RT_MARGIN = 0.04;
 
   /** O callback de desenho do jogo, dentro do Aerion. Desenha nos olhos que o launcher indicou; o jogo não desenha a imagem dele. */
   function render(renderer, scene, camera) {
@@ -599,16 +628,22 @@
     if (!ensureRender(renderer)) return renderer.render(scene, camera);
     var tNow = now();
     R.frame++;
+    var elapsed = tNow-meter.start;
+    if (elapsed >= 2000) {
+      var hz = 1000/elapsed;
+      AER.rates.game = Math.round(meter.frames*hz);
+      AER.rates.bridge = Math.round(meter.packets*hz);
+      AER.rates.withHands = Math.round(meter.hands*hz);
+      meter.start=tNow; meter.frames=meter.packets=meter.hands=0;
+    }
+    meter.frames++;
     adapt(renderer, tNow);
     var s = renderer.getSize(tmp.size || (tmp.size = new (T().Vector2)()));
     if (Math.abs(s.x - innerWidth) > 1 || Math.abs(s.y - innerHeight) > 1) renderer.setSize(innerWidth, innerHeight);
     if (!mats()) return;
     var mono = PROFILE.mono && R.comp && F.eyeCount === 2;
-    // mundo a cada quadro; com o aparelho atrasado (perfil leve), um quadro sim e outro não, e no outro só a rotação da cabeça
-    // é refeita sobre a última imagem (a cabeça continua lisa)
-    var drawWorld = !mono || !PROFILE.halfRate || R.ema < 21 || R.frame % 2 === 0 || !R.rt;
-    if (drawWorld) { sharpen(renderer, scene, tNow); applyFog(scene); }
-    // a lógica do jogo usa as matrizes de mundo: atualizadas todo quadro, mesmo no quadro só reprojetado
+    sharpen(renderer, scene, tNow);
+    applyFog(scene);
     freezeStatic(scene, tNow);
     scene.updateMatrixWorld();
     headWorld(camera);
@@ -618,8 +653,10 @@
     var near = camera.near || 0.05, far = PROFILE.far ? Math.min(camera.far || 1000, PROFILE.far + 2) : (camera.far || 1000);
     try {
       scene.matrixWorldAutoUpdate = false;          // a cena já foi atualizada uma vez para os dois olhos
-      if (mono && drawWorld) {
-        var e0 = F.eyes[0], wv = e0.w * (1 + 2 * RT_MARGIN), hv = e0.h * (1 + 2 * RT_MARGIN);
+      if (mono) {
+        var e0 = F.eyes[0];
+        RT_MARGIN = Math.max(0.04, Math.abs(e0.offset)*e0.focal/(e0.w*TUNING.convergence)+0.01);
+        var wv = e0.w * (1 + 2 * RT_MARGIN), hv = e0.h * (1 + 2 * RT_MARGIN);
         var pw = Math.max(16, Math.round(wv * R.ratio)), ph = Math.max(16, Math.round(hv * R.ratio)), key = pw + 'x' + ph;
         if (R.rtKey !== key) {
           if (R.rt) R.rt.dispose();
@@ -636,7 +673,7 @@
         renderer.setScissorTest(false);
         renderer.autoClear = true;
         renderer.render(scene, mc);
-        R.qRender.copy(tmp.headQ);
+
         R.worldFrames++;
       }
       // fora dos olhos, preto (o launcher desenha a máscara das lentes por cima)
@@ -648,9 +685,6 @@
       renderer.setClearColor(cc, ca);
       if (mono) {
         var cp = R.comp, u = cp.mat.uniforms;
-        // pixel do olho agora → cabeça de quando o mundo foi desenhado
-        cp.q.copy(R.qRender).invert().multiply(tmp.headQ);
-        u.rot.value.setFromMatrix4(cp.m4.makeRotationFromQuaternion(cp.q));
         u.tex.value = R.rt.texture;
         u.d0.value = TUNING.convergence;
         R.compFrames++;
@@ -666,7 +700,7 @@
         renderer.setViewport(e.x, y, e.w, e.h);
         renderer.setScissor(e.x, y, e.w, e.h);
         renderer.setScissorTest(true);
-        renderer.autoClear = true;
+        renderer.autoClear = !mono;
         if (mono) {
           var uu = R.comp.mat.uniforms;
           uu.fe.value.set(2 * e.focal / e.w, 2 * e.focal / e.h);
@@ -676,7 +710,7 @@
         } else renderer.render(scene, ec);
         if (ui.scene.children.length) {
           renderer.autoClear = false;
-          renderer.clearDepth();
+          if (!mono) renderer.clearDepth();
           renderer.render(ui.scene, ec);
         }
       }
@@ -1426,7 +1460,7 @@
     // ponteiros: só com algo da interface à vista (no resto da partida a visão fica limpa)
     var panels = [kb, chooser, modal, bar].filter(function (p) { return p.mesh.visible; });
     for (var h = 0; h < 2; h++) {
-      var hand = A.frame.hands[h], P = pointers[h];
+      var hand = inputHand(h), P = pointers[h];
       if (!hand || A.frame.systemUi) { pointerRelease(h, true); P.laser.visible = P.dot.visible = false; P.hit = null; P.hoverEl = null; continue; }
       updatePointer(h, hand, panels, tNow);
     }
