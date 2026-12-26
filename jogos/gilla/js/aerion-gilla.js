@@ -36,8 +36,6 @@
     renderScaleMin: 0.45,   // fração mínima da resolução nativa quando o aparelho não acompanha
     anisotropy: 4,          // filtragem das texturas vistas de lado (chão, paredes); no perfil leve, 2
     convergence: 1.6,       // m, distância em que os dois olhos se cruzam no perfil leve (um desenho só do mundo)
-    twistGain: 1.5,         // giro do pulso: o Gilla gira 1,5× o que a mão girou em volta do antebraço (fica mais fácil virar)
-    twistMax: 3.0,          // rad, teto do giro amplificado
     runSpeed: 3.4,          // m/s, velocidade do assistente de corrida (abaixo do limite de 4,1 m/s que derruba o Gilla)
     runAccel: 12,           // m/s², quanto o assistente acelera por segundo
     runStroke: 0.85,        // m/s para baixo que conta como uma passada
@@ -214,61 +212,33 @@
   // ---------------------------------------------------------------- mãos
   function handState() { return { seenAt: -1, firstAt: -1, gen: -1, last: null, out: null, guardUntil: 0 }; }
   var hands = [handState(), handState()];
-  var NEUTRAL = null, NEUTRAL_INV = null;
+  var NEUTRAL = null;
   var H = null;      // vetores e quatérnios reaproveitados (nada é alocado por quadro)
 
   function handTemps(t) {
     if (H) return H;
-    H = { w: new t.Vector3(), a: new t.Vector3(), b: new t.Vector3(), m: new t.Vector3(), o: new t.Vector3(), s: new t.Vector3(), s2: new t.Vector3(),
-      n: new t.Vector3(), z: new t.Vector3(), p: new t.Vector3(), q: new t.Vector3(), r: new t.Vector3(), d1: new t.Vector3(), d2: new t.Vector3(),
-      observed: new t.Quaternion(), local: new t.Vector3(), mat: new t.Matrix4(), obs: new t.Quaternion(), rel: new t.Quaternion(), twist: new t.Quaternion(), swing: new t.Quaternion(),
-      axis: new t.Vector3(0, 0, -1) };
+    H = { w: new t.Vector3(), a: new t.Vector3(), o: new t.Vector3(), s: new t.Vector3(),
+      z: new t.Vector3(), p: new t.Vector3(), q: new t.Vector3(), r: new t.Vector3(), d1: new t.Vector3(), d2: new t.Vector3(),
+      observed: new t.Quaternion(), local: new t.Vector3(), mat: new t.Matrix4() };
     NEUTRAL = new t.Quaternion().setFromRotationMatrix(new t.Matrix4().makeBasis(new t.Vector3(-1, 0, 0), new t.Vector3(0, 0, -1), new t.Vector3(0, -1, 0)));
-    NEUTRAL_INV = NEUTRAL.clone().invert();
+
     return H;
   }
   function jointV(h, k, v) { return v.set(h.joints[k * 3], h.joints[k * 3 + 1], h.joints[k * 3 + 2]); }
 
-  /**
-   * Orientação da mão no espaço da câmera, com a mesma base que o pipeline de mãos do jogo usa (base do médio para frente,
-   * indicador→mindinho para o lado). O lado vem da média de dois vetores (base do indicador→base do mindinho e a normal do
-   * triângulo pulso-indicador-mindinho), o que diminui o ruído da profundidade estimada de um ponto só. Depois o giro em volta
-   * do antebraço é amplificado (`twistGain`): virar a mão para a esquerda ou para a direita fica bem mais fácil.
-   */
+  // No esqueleto do Gilla o eixo Y segue os dedos e +Z aponta para a palma.
+  // O eixo X vai do indicador ao mindinho na mão esquerda e ao contrário na direita.
+  // A rotação do pulso deve ser independente da posição inicial do cotovelo.
   function handOrientation(h, side, out) {
-    var o = jointV(h, 9, H.o).sub(jointV(h, 0, H.w));
-    if (o.lengthSq() < 1e-6) return out.copy(NEUTRAL);
-    o.normalize();
-    var sign = side === 0 ? 1 : -1;
-    var s = jointV(h, 17, H.s).sub(jointV(h, 5, H.a)).multiplyScalar(sign);
-    // normal da palma pelo triângulo pulso→indicador × pulso→mindinho; o lado é normal × frente
-    H.d1.copy(H.a).sub(H.w); H.d2.copy(jointV(h, 17, H.b)).sub(H.w);
-    H.n.crossVectors(H.d1, H.d2).multiplyScalar(sign);
-    H.s2.crossVectors(o, H.n);
-    if (s.lengthSq() > 1e-8) s.normalize();
-    // a normal dá o lado com o sinal que a mão (esquerda ou direita) impõe: alinha com o lado do indicador→mindinho antes de
-    // somar (sem isso, numa das mãos os dois se anulavam e o giro do pulso ficava preso no ruído)
-    if (H.s2.lengthSq() > 1e-8) { H.s2.normalize(); if (H.s2.dot(s) < 0) H.s2.negate(); s.add(H.s2); }
-    if (s.lengthSq() < 1e-8) return out.copy(NEUTRAL);
-    var a = H.z.crossVectors(s, o);
-    if (a.lengthSq() < 1e-5) return out.copy(NEUTRAL);
-    a.normalize();
-    s.crossVectors(o, a).normalize();
-    H.mat.makeBasis(s, o, a);
-    out.setFromRotationMatrix(H.mat);
-    // rotação em relação à pose neutra, separada em giro (em volta dos dedos/antebraço) e o resto; o giro é amplificado
-    var r = H.rel.copy(out).multiply(NEUTRAL_INV);
-    var ax = H.axis, dot = r.x * ax.x + r.y * ax.y + r.z * ax.z;
-    var tw = H.twist.set(ax.x * dot, ax.y * dot, ax.z * dot, r.w);
-    var len = Math.hypot(tw.x, tw.y, tw.z, tw.w);
-    if (len < 1e-6) return out;
-    tw.x /= len; tw.y /= len; tw.z /= len; tw.w /= len;
-    var ang = 2 * Math.atan2(tw.x * ax.x + tw.y * ax.y + tw.z * ax.z, tw.w);
-    while (ang > Math.PI) ang -= 2 * Math.PI;
-    while (ang < -Math.PI) ang += 2 * Math.PI;
-    var sw = H.swing.copy(tw).invert().premultiply(r);           // r = swing · twist
-    tw.setFromAxisAngle(ax, Math.max(-TUNING.twistMax, Math.min(TUNING.twistMax, ang * TUNING.twistGain)));
-    return out.copy(sw).multiply(tw).multiply(NEUTRAL);
+    var wrist=jointV(h,0,H.w), y=jointV(h,9,H.o).sub(wrist);
+    var x=jointV(h,17,H.s).sub(jointV(h,5,H.a));
+    if (side===1) x.negate();
+    if (x.lengthSq()<1e-6 || y.lengthSq()<1e-6) return null;
+    y.normalize(); x.normalize();
+    var z=H.z.crossVectors(x,y);
+    if (z.lengthSq()<0.0025) return null;
+    z.normalize(); x.crossVectors(y,z).normalize();
+    return out.setFromRotationMatrix(H.mat.makeBasis(x,y,z)).normalize();
   }
   function curl(h, d) {
     var l = 0;
@@ -310,7 +280,7 @@
     w.applyMatrix4(tmp.headM);
     var local = H.local.copy(w);
     player.worldToLocal(local);
-    if (!st.out) st.out = { floorContact: false, target: new t.Vector3(), orientation: new t.Quaternion(), curls: {}, stamp: 0, generation: 0, drive: false, pinch: false, cameraOnly: true };
+    if (!st.out) st.out = { floorContact: false, target: new t.Vector3(), orientation: new t.Quaternion(), curls: {}, stamp: 0, generation: 0, drive: false, pinch: false, cameraOnly: true, aerionPose: true };
     if (!st.last) st.last = new t.Vector3().copy(local);
     var o = st.out;
     var jump = st.last.distanceTo(local) > TUNING.jumpGuard;
@@ -318,17 +288,19 @@
     st.last.copy(local);
     if (jump || st.firstAt === tNow) o.target.copy(local);
     else o.target.lerp(local, 1-Math.exp(-dt*(o.target.distanceToSquared(local) > 0.0025 ? 65 : 34)));
-    // orientação: no primeiro quadro de cada geração vai a pose neutra (palma para baixo, dedos para frente) para o jogo
-    // tirar a referência dela; depois, a rotação medida em relação a ela
-    var g = generation * 64 + (st.firstAt | 0) % 64;
-    if (st.gen !== g) { st.gen = g; o.orientation.copy(tmp.headQ).multiply(NEUTRAL); }
-    else {
-      var measured = handOrientation(h, i, H.observed).premultiply(tmp.headQ);
-      // Filtra a tremedeira perto do rosto sem prender uma virada rápida de pulso.
-      var speed = o.orientation.angleTo(measured) > 0.28 ? 54 : 28;
-      o.orientation.slerp(measured, 1-Math.exp(-speed*dt));
+    // Filtre no espaço da câmera. Ao girar a cabeça a palma acompanha sem atraso.
+    var measured=handOrientation(h,i,H.observed);
+    if (!st.rotation) st.rotation=NEUTRAL.clone();
+    if (measured) {
+      if (st.firstAt===tNow || st.gen!==generation) st.rotation.copy(measured);
+      else {
+        var speed=st.rotation.angleTo(measured)>0.28?65:34;
+        st.rotation.slerp(measured,1-Math.exp(-speed*dt));
+      }
+      st.gen=generation;
     }
-    o.generation = g;
+    o.orientation.copy(tmp.headQ).multiply(st.rotation);
+    o.generation=generation;
     o.stamp = tNow;
     var c = o.curls;
     c.thumb = curl(h, 1); c.index = curl(h, 5); c.middle = curl(h, 9); c.ring = curl(h, 13); c.pinkie = curl(h, 17);
@@ -352,7 +324,7 @@
     var factor = AER.on ? TUNING.armLength : 1;
     for (var i=0; i<arms.length; i++) {
       var arm=arms[i], st=hands[i];
-      arm.wallPoint=null;
+      arm.wallPoint=null; arm.wallContact=false;
       st.grabbing=false;
       if (!AER.on || !A.live || A.frame.systemUi || ui.blocksHands()) st.grip=null;
       if ((arm.aerionScale || 1) === factor) continue;
@@ -365,41 +337,106 @@
     }
   };
 
-  // Fixe a mão no primeiro obstáculo vertical entre o ombro e a palma.
-  // A distância de captura é limitada pelo braço e a pinça pertence à interface quando há um painel.
+  // Teste o segmento inteiro para o pulso e a ponta da mão, mesmo sem pinça.
+  // Parta de dentro do corpo para não iniciar o raio além de uma parede fina.
+  function wallHit(world,w,end,extra) {
+    var ray=w.ray, dir=ray.direction.copy(end).sub(ray.origin), len=dir.length();
+    if (len<0.015) return false;
+    dir.divideScalar(len);
+    var limit=len+extra;
+    var hit=world.bvh.raycastFirst(ray,2,0.001,limit);
+    var found=!!(hit && Math.abs(hit.face.normal.y)<0.68);
+    w.door=null;
+    if (found) {
+      w.point.copy(hit.point); w.normal.copy(hit.face.normal);
+      if (w.normal.dot(dir)>0) w.normal.negate();
+      limit=hit.distance;
+    }
+    var doors=world.doors;
+    if (doors) for (var j=0; j<doors.length; j++) {
+      var door=doors[j], box=door.box;
+      if (door.debris || !box || !ray.intersectBox(box,w.temp)) continue;
+      var d=w.temp.distanceTo(ray.origin);
+      if (d>limit || d<0.001) continue;
+      var x=w.temp.x, z=w.temp.z;
+      var dx=Math.min(Math.abs(x-box.min.x),Math.abs(x-box.max.x));
+      var dz=Math.min(Math.abs(z-box.min.z),Math.abs(z-box.max.z));
+      if (Math.min(dx,dz)>0.0001) continue;
+      if (dx<dz) w.normal.set(dir.x>0?-1:1,0,0);
+      else w.normal.set(0,0,dir.z>0?-1:1);
+      limit=d; w.point.copy(w.temp); w.door=door; found=true;
+    }
+    return found;
+  }
+  function palmClearance(w,n,length) {
+    return 0.012+0.061*Math.abs(n.dot(w.across))+0.047*Math.abs(n.dot(w.palm))+
+      length*Math.max(0,-n.dot(w.forward));
+  }
   AER.wall = function(i,arm,pose,world,player,allowed) {
     var st=hands[i], p=pointers[i], h=inputHand(i);
-    if (!allowed || ui.blocksHands() || A.frame.systemUi || !world || !world.bvh || !h || h.lost || !A.live ||
-        !pose.pinch || !h.pinch || (p && (p.hit || (p.down && p.panel))) ||
-        st.firstAt<0 || now()-st.firstAt<TUNING.settleMs || now()<st.guardUntil) {
+    if (!allowed || !world || !world.bvh || !A.live || ui.blocksHands() || A.frame.systemUi) {
       st.grip=null; return;
     }
-    var t=T(), w=st.wall || (st.wall={
-      ray:new t.Ray(), anchor:new t.Vector3(), delta:new t.Vector3(),
-      wrist:new t.Vector3(), offset:new t.Vector3()
+    var t=T(), V=t.Vector3, w=st.wall || (st.wall={
+      ray:new t.Ray(), anchor:new V(), delta:new V(), shoulder:new V(),
+      wrist:new V(), offset:new V(), point:new V(), normal:new V(), temp:new V(),
+      planeNormal:new V(), planePoint:new V(),
+      tip:new V(), palm:new V(), across:new V(), forward:new V(), corrected:new V()
     });
-    var origin=arm.upper.getWorldPosition(w.ray.origin);
+    var shoulder=arm.upper.getWorldPosition(w.shoulder);
+    w.ray.origin.setFromMatrixPosition(player.matrixWorld);
+    w.ray.origin.y=shoulder.y;
     var wrist=w.wrist.copy(pose.target).applyMatrix4(player.matrixWorld);
     var reach=arm.a+arm.b-0.006;
-    if (st.grip!==world) {
-      var dir=w.ray.direction.copy(wrist).sub(origin), dist=dir.length();
-      if (dist<0.08) return;
-      dir.normalize();
-      var hit=world.bvh.raycastFirst(w.ray,2,0.03,Math.min(dist+0.105,reach+0.045));
-      if (!hit || Math.abs(hit.face.normal.y)>0.5) return;
-      w.anchor.copy(hit.point).addScaledVector(dir,-0.046);
-      w.offset.copy(w.anchor).sub(wrist);
-      st.grip=world;
+    var pinch=h && !h.lost && pose.pinch && h.pinch && !(p && (p.hit || (p.down && p.panel))) &&
+      st.firstAt>=0 && now()-st.firstAt>=TUNING.settleMs && now()>=st.guardUntil;
+    if (!pinch || st.grip!==world || (w.heldDoor && (w.heldDoor.debris || w.heldDoor.box.min.y!==w.doorY))) st.grip=null;
+    if (st.grip) {
+      w.delta.copy(w.anchor).sub(wrist).sub(w.offset);
+      if (w.delta.lengthSq()>0.45*0.45 || shoulder.distanceTo(w.anchor)>reach+0.06) st.grip=null;
     }
-    w.delta.copy(w.anchor).sub(wrist).sub(w.offset);
-    if (w.delta.lengthSq()>0.45*0.45 || origin.distanceTo(w.anchor)>reach+0.06) {
-      st.grip=null; return;
+    w.forward.set(0,1,0).applyQuaternion(pose.orientation);
+    w.across.set(1,0,0).applyQuaternion(pose.orientation);
+    w.palm.set(0,0,1).applyQuaternion(pose.orientation);
+    var length=0.11+0.10*Math.max(0,Math.cos(pose.curls.index));
+    if (!st.grip) {
+      w.corrected.copy(wrist).sub(shoulder).clampLength(0,reach).add(shoulder);
+      var touched=false;
+      for (var k=0;k<2;k++) {
+        var end=k===0 ? w.corrected : w.tip.copy(w.corrected).addScaledVector(w.forward,length);
+        if (!wallHit(world,w,end,0.115)) continue;
+        var n=w.normal;
+        var pad=palmClearance(w,n,length);
+        var gap=w.temp.copy(w.corrected).sub(w.point).dot(n)-pad;
+        if (gap>(pinch?0.045:0.001)) continue;
+        w.corrected.addScaledVector(n,-gap);
+        touched=true;
+        w.planeNormal.copy(n); w.planePoint.copy(w.point);
+        w.heldDoor=w.door;
+        if (w.door) w.doorY=w.door.box.min.y;
+      }
+      if (!touched) return;
+      if (pinch) {
+        w.anchor.copy(w.corrected);
+        w.offset.copy(w.anchor).sub(wrist);
+        w.delta.set(0,0,0);
+        st.grip=world;
+      }
     }
-    arm.wallPoint=w.anchor;
-    arm.target.copy(w.anchor); player.worldToLocal(arm.target);
-    arm.previous.copy(arm.target);
-    st.grabbing=true;
+    st.grabbing=!!st.grip;
+    arm.wallContact=true;
+    if (st.grabbing) {
+      // Mantenha a âncora na parede e recue apenas o pulso se os dedos girarem contra ela.
+      var clearance=palmClearance(w,w.planeNormal,length);
+      var depth=w.temp.copy(w.anchor).sub(w.planePoint).dot(w.planeNormal);
+      w.corrected.copy(w.anchor).addScaledVector(w.planeNormal,Math.max(0,clearance-depth));
+    }
+    arm.wallPoint=w.corrected;
+    arm.target.copy(arm.wallPoint);
+    player.worldToLocal(arm.target);
+    if (st.grabbing) arm.previous.copy(arm.target);
   };
+
   function holdWall(arms,vel) {
     var n=0;
     for (var i=0; i<arms.length; i++) {
@@ -495,7 +532,7 @@
     });
     function visorLabel(){
       visor.querySelector('strong').textContent='Lente do visor · '+A.visorName();
-      visor.querySelector('small').textContent = A.frame.visorAuto ? ' · automático' : ' · trocar';
+      visor.querySelector('small').textContent = A.frame.visorAuto ? ' · automático' : ' · ajuste manual neste jogo';
     }
     visorLabel();
     var sides = row('aerionSides','Lado das mãos',function(){
@@ -537,6 +574,7 @@
     rooms.querySelector('small').textContent='Deixe o código vazio para criar uma sala nova';
     var setRun = function () { run.querySelector('small').textContent = runNames[RUN.level] + ' · olhe para frente e abaixe as mãos com força para correr'; };
     setRun();
+    pane.prepend(visor);
   }
   A.on('frame', function () { if (aerion && !document.getElementById('aerionRun')) addMenuRows(); });
 
@@ -1625,16 +1663,30 @@
     }
   });
 
-  // botão "Sair do jogo" do menu do jogo: volta ao launcher (ponte 2)
+  // Ponte 1 só aceita a saída por toque nativo. Ponte 2 aceita um pedido de saída.
+  var exitButton=null, exitHint=false;
   function wireExit() {
-    var b = document.getElementById('exitGame');
-    if (!b || b.__aerion) return;
-    b.__aerion = true;
-    b.hidden = false;
-    b.textContent = 'Sair para o Aerion';
-    b.addEventListener('click', function (e) { e.stopImmediatePropagation(); A.exit(); }, true);
+    var g=G(), panel=!!(g && g.ui && g.ui.panelOpen);
+    A.showExit=A.frame.compat && panel;
+    if (!panel) { exitHint=false; return; }
+    if (!exitButton) {
+      var footer=document.querySelector('#gameMenu .menuFooter');
+      var b=document.getElementById('exitGame');
+      if (!footer || !b) return;
+      footer.insertBefore(b,document.getElementById('play'));
+      b.className=''; b.type='button'; b.hidden=false;
+      b.style.cssText='color:#ffdad0;border:1px solid #d88876;background:#492d29;padding:8px 12px;max-width:58%;line-height:1.25;white-space:normal';
+      b.addEventListener('click',function(e) {
+        e.stopImmediatePropagation();
+        if (A.frame.compat) { exitHint=true; A.showExit=true; mirror.dirty=true; }
+        else A.exit();
+      },true);
+      exitButton=b;
+    }
+    var label=exitHint?'Toque em Sair no canto inferior direito':'Sair para o Aerion';
+    if (exitButton.textContent!==label) { exitButton.textContent=label; mirror.dirty=true; }
   }
-  A.on('frame', function () { if (A.launcher >= 2) wireExit(); });
+  A.on('frame',wireExit);
 
   AER.debug = { RUN: RUN, FZ: FZ, PROFILE: function () { return PROFILE; }, handOrientation: function (h, side, q) { handTemps(T()); return handOrientation(h, side, q); }, ui: ui, mirror: mirror, pointers: pointers, hands: hands, R: R, recenter: recenter, voice: voice, topModal: topModal, tmp: tmp, kb: function () { return kb; }, bar: function () { return bar; } };
 })();

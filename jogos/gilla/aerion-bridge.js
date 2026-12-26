@@ -261,7 +261,7 @@
     frames: 0,
     frame: frame,
     /** O jogo desenha os dois olhos com estas matrizes (bit 16 da resposta). */
-    presenting: false,
+    presenting: false, showExit: false,
     /** O jogo não usa os pontos na imagem: o launcher manda um pacote menor (bit 32). */
     lightPacket: false,
     /** Bits da sala de voz do jogo (bits 2, 4 e 8 da resposta). */
@@ -302,6 +302,12 @@
       emit('frame', frame);
     } catch (e) { console.error('[aerion-bridge]', e); }
     var f = (B.company ? 2 : 0) | (B.pushToTalk ? 4 : 0) | (B.transmitting ? 8 : 0) | (B.presenting ? 16 : 0) | (B.lightPacket ? 32 : 0);
+    // Na ponte 1 o retorno precisa ser um inteiro. O bit 0 mostra o botão
+    // nativo que fecha a WebView, e os outros bits mantêm a voz funcionando.
+    if (frame.compat) {
+      requests.length = 0;
+      return f | (B.showExit ? 1 : 0);
+    }
     if (!requests.length) return f;
     var out = { f: f, r: requests.slice(0, 8) };
     requests.length = 0;
