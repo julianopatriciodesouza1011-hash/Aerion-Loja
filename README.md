@@ -4,7 +4,7 @@
 
 **[Helios](https://julianopatriciodesouza1011-hash.github.io/Aerion-Loja/jogos/helios/)** · Para usar a câmera e os ponteiros do Aerion, [instale o Aerion Android 4.22.3](https://github.com/julianopatriciodesouza1011-hash/Aerion-Loja/releases/download/v4.22.3/Aerion-Helios-4.22.3.apk) e abra Loja → Jogos → Helios.
 
-**Gilla** · Criado por Tpbrr_dev. Abra pelo Aerion para usar o rastreamento das mãos e os controles de voz.
+**Gilla** · Criado por Tpbrr_dev. No Aerion, abra **Menu → Jogar → Puxar câmera** para gravar. Veja como [configurar os controles e usar a câmera](jogos/gilla/CONTROLES.md).
 
 ## Publicar um jogo
 
@@ -21,7 +21,7 @@ Os jogos locais recebem o rastreamento quando implementam `window.aerionFrame`. 
 
 ## Controle opcional
 
-Para jogos hospedados aqui, inclua `"controller": true` no objeto de `jogo.json`. O padrão é desligado. O Gilla continua exclusivo para mãos. A publicação carrega o código do controle antes do jogo. Não inclua outra cópia do script.
+Para jogos hospedados aqui, inclua `"controller": true` no objeto de `jogo.json`. O padrão é desligado. O Gilla tem integração própria com o controle e a câmera VR. Nos demais jogos, a publicação carrega o script AerionPad antes do jogo. Não inclua outra cópia do script.
 
 Exemplo de jogo com controle em `jogos/corrida/jogo.json`
 

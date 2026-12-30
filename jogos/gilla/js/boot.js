@@ -52,7 +52,7 @@
       else wg.fillStyle = 'rgb(28,36,52)';
       wg.fillRect(23 + i * 7, r, 6, 1);
     }
-    wg.fillStyle = bootNote ? 'rgb(255,214,120)' : 'rgb(140,138,145)'; wg.fillText(bootNote || 'GILLA REWORK  v0.52', 128, 70);
+    wg.fillStyle = bootNote ? 'rgb(255,214,120)' : 'rgb(140,138,145)'; wg.fillText(bootNote || 'GILLA REWORK  v0.54', 128, 70);
     g.globalAlpha = gain; g.imageSmoothingEnabled = false; g.drawImage(words, 0, 528, 576, 198); g.globalAlpha = 1;
   }
   let bootNote = '', t0 = performance.now(), last = t0, prog = 0, shown = 0, done = false, state = 'loading', exitAt = -1, exitCb = null, introPlayed = false, readyCb = null;

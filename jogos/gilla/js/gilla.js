@@ -29009,15 +29009,17 @@ uniform sampler2D uFurMask;
       document.body.append(Re, H));
     let G = (se) => document.getElementById(se);
     (G("creatorPreview").append(I), (G("creatorQuality").value = F.quality));
+    const portable=window.criarCameraGilla({
+      scene:i,eye:t,canvas:I,settings:F,open:N,close:z,sync:L,save:C,
+      setMonitor:value=>{p=value},render:le,record:()=>K(false),stop:de,
+      get recording(){return !!y},get starting(){return E},get saving(){return T},
+      get opened(){return f},get since(){return v}
+    });
     function U(se = !1) {
       let Se =
           !se && !f && !y && !E
-            ? nn
-              ? 256
-              : 320
-            : F.quality === "low"
-              ? 640
-              : 960,
+            ? portable.active ? 512 : nn ? 256 : 320
+            : F.quality === 'hd' ? 1280 : F.quality === 'low' ? 640 : 960,
         ke = F.portrait ? Math.round((Se * 9) / 16) : Se,
         ze = F.portrait ? Se : Math.round((Se * 9) / 16);
       (A && A.width === ke && A.height === ze) ||
@@ -29049,15 +29051,21 @@ uniform sampler2D uFurMask;
         (Re.hidden = !0),
         document.body.classList.remove("creator-open"),
         d(),
-        p || y
+        !portable.active && (p || y)
           ? (G("creatorMiniView").append(I), (H.hidden = !1))
           : (H.hidden = !0));
     }
     function W(se) {
       G("creatorStatus").textContent = se;
+      if(portable.active)portable.notify(se.length>58?se.slice(0,55)+'…':se);
     }
     function L() {
       let se = F.mode === "fixed";
+      if(F.mode!=='object'&&portable.active)portable.detach();
+      for(const id of ['creatorMonitor','creatorPin','creatorPlace','creatorFollow','creatorDistance','creatorSmooth']){
+        G(id).hidden=portable.active;
+        if(G(id).parentElement.tagName==='LABEL')G(id).parentElement.hidden=portable.active;
+      }
       ((G("creatorMode").value = F.mode),
         (G("creatorModeLabel").textContent = se
           ? "FIXA \xB7 N\xC3O ACOMPANHA"
@@ -29126,7 +29134,7 @@ uniform sampler2D uFurMask;
           ));
       }),
       (G("creatorPreviewPlay").onclick = () => {
-        ((p = !0), z());
+        ((p = !portable.active), z());
       }),
       (G("creatorRecordPlay").onclick = () => (y ? z() : K(!0))),
       (G("creatorQuickRecord").onclick = () => K(!0)));
@@ -29136,7 +29144,7 @@ uniform sampler2D uFurMask;
       G(se).onclick = () => fe();
     G("creatorMode").oninput = (se) => {
       let Se = se.target.value;
-      Se === "fixed" ? Q() : fe(Se);
+      Se === "object" ? portable.show() : Se === "fixed" ? Q() : fe(Se);
     };
     for (let [se, Se] of [
       ["creatorDistance", "distance"],
@@ -29220,7 +29228,7 @@ uniform sampler2D uFurMask;
         "Gilla-" + new Date().toISOString().replace(/[:.]/g, "-") + "." + Se;
       try {
         if (window.GilaCapture) {
-          let Ie = GilaCapture.begin(ke, se.type);
+          let Ie = GilaCapture.begin(ke, se.type.split(";")[0]);
           if (Ie !== "ok") throw Error(Ie);
           for (let Ae = 0; Ae < se.size; Ae += 49152) {
             let Je = new Uint8Array(
@@ -29243,11 +29251,11 @@ uniform sampler2D uFurMask;
             (Ee.textContent = "BAIXAR " + ke),
             G("creatorDownload").replaceChildren(Ee),
             Ee.click(),
-            W("Grava\xE7\xE3o pronta. Use o link para baixar."),
+            W("Arquivo pronto · download disponível em Ajustes."),
             setTimeout(() => URL.revokeObjectURL(Ie), 6e5));
         }
       } catch (Ie) {
-        ((ze = window.GilaCapture) == null || ze.abort(),
+        (window.GilaCapture?.abort?.(),
           (b = String(Ie.message || Ie)),
           W("N\xE3o foi poss\xEDvel salvar: " + b));
         let Ee = URL.createObjectURL(se),
@@ -29274,7 +29282,7 @@ uniform sampler2D uFurMask;
           "Este WebView n\xE3o oferece grava\xE7\xE3o de canvas. Atualize o Android System WebView.",
         );
       let Se = ++_;
-      ((E = !0), ge(!0));
+      ((E = !0), (b=''), ge(!0));
       try {
         U();
         let ke = [
@@ -29296,13 +29304,14 @@ uniform sampler2D uFurMask;
           (g.getTracks().forEach((Ee) => Ee.stop()), (g = null));
           return;
         }
-        m = I.captureStream(nn ? 12 : 24);
+        le(performance.now(),true);
+        m = I.captureStream(nn && F.quality==='low' ? 12 : 24);
         for (let Ee of (g == null ? void 0 : g.getAudioTracks()) || [])
           m.addTrack(Ee);
         ((M = []),
           (y = new MediaRecorder(m, {
             mimeType: ke,
-            videoBitsPerSecond: F.quality === "low" ? 12e5 : 24e5,
+            videoBitsPerSecond: F.quality==='hd' ? 52e5 : F.quality === 'low' ? 12e5 : 24e5,
           })));
         let ze = y,
           Ie = 0;
@@ -29322,6 +29331,7 @@ uniform sampler2D uFurMask;
           }),
           (y.onstop = () => {
             let Ee = new Blob(M, { type: ze.mimeType || ke });
+            if(Ee.size)portable.saved(Ee);
             ((M = []),
               m == null || m.getTracks().forEach((Ae) => Ae.stop()),
               g == null || g.getTracks().forEach((Ae) => Ae.stop()),
@@ -29337,10 +29347,10 @@ uniform sampler2D uFurMask;
           y.start(1e3),
           (v = performance.now()),
           ge(!0),
-          (p = !0),
+          (p = !portable.active),
           se && z(),
           W(
-            "Gravando a c\xE2mera do jogo. Feche este painel para jogar; PARAR salva. Limite: 3 minutos / 80 MB.",
+            "Gravando · limite de 3 minutos ou 80 MB.",
           ));
       } catch (ke) {
         (m == null || m.getTracks().forEach((ze) => ze.stop()),
@@ -29359,6 +29369,7 @@ uniform sampler2D uFurMask;
     }
     ((G("creatorRecord").onclick = () => K(!1)),
       (G("creatorPhoto").onclick = () => {
+        if(T||E)return W('Aguarde a câmera ficar pronta.');
         if (!l()) return W("Saia de VR para fotografar.");
         (le(performance.now(), !0),
           I.toBlob((se) => {
@@ -29392,15 +29403,20 @@ uniform sampler2D uFurMask;
       te.updateMatrixWorld(!0);
     }
     function le(se, Se = !1) {
-      if (!c() || (!f && !p && !y && !Se)) return;
+      if (!c() || (!f && !p && !y && !Se && !portable.active)) return;
+      if(portable.active && y && !AerionBridge.live){de();return;}
+      if(portable.active && !y && !Se && (portable.playing || (!portable.root.visible&&!f)))return;
       if (!l()) {
         y && de();
         return;
       }
-      let ke = nn ? 12 : 24;
+      let ke = nn && F.quality==='low' || (portable.active&&!y&&!f) ? 12 : 24;
       if (!Se && se - S < 1e3 / ke) return;
       let ze = Math.min(0.2, (se - S) / 1e3 || 0.04);
       ((S = se), U(Se));
+      if(portable.active){
+        h.fov=F.fov; h.updateProjectionMatrix(); portable.shot(h);
+      }else{
       let Ie = n.clone().add(new q(0, 0.7, 0)),
         Ee = t.getWorldDirection(new q());
       ((Ee.y = 0), Ee.normalize());
@@ -29436,6 +29452,9 @@ uniform sampler2D uFurMask;
           ((Y = h.position.clone()), (Z = h.quaternion.clone())),
         (k = !1),
         h.updateMatrixWorld(!0));
+      }
+      const bodyVisible=portable.root.visible;
+      portable.root.visible=false;
       let tt = e.getRenderTarget(),
         ct = e.getViewport(new At()),
         Xe = e.getScissor(new At()),
@@ -29469,6 +29488,7 @@ uniform sampler2D uFurMask;
           W("Falha na c\xE2mera: " + b),
           y && de());
       } finally {
+        portable.root.visible=bodyVisible;
         ((r.visible = $e),
           (te.visible = !1),
           e.setRenderTarget(tt),
@@ -29492,11 +29512,16 @@ uniform sampler2D uFurMask;
       {
         open: N,
         close: z,
+        portable,
         pinCurrent: Q,
         placeAtView: oe,
         follow: fe,
         update: (se) => {
-          (f && d(), le(se));
+          if(f)d();
+          const prev=x;
+          portable.move(se);
+          le(se);
+          portable.display(se,prev!==x);
         },
         stop: de,
         get locked() {
@@ -35355,7 +35380,7 @@ a=extmap-allow-mixed`) !== -1
       }),
     };
   }
-  var wx = "0.52",
+  var wx = "0.54",
     Tx = "gilamobi-app-updates-v1";
   var Ax = {
     host: "0.peerjs.com",
@@ -61167,6 +61192,7 @@ void main() {
       : !!(Oe != null && Oe.playerMonster) && Oe.selectedMonster === "pickaxe";
   }
   window.__AERthree = {
+    BoxGeometry:vi,CylinderGeometry:Fi,
     Ray: ei,
     Vector3: q,
     Vector2: at,

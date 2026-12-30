@@ -73,6 +73,8 @@
 
   // ---------------- ponte 2 ----------------
   function readV2(p) {
+    var pads=p.gamepads || p.controllers;
+    frame.gamepads=Array.isArray(pads)?pads.slice(0,8):[];
     frame.version = 2; frame.compat = false;
     frame.visorAuto = true;
     frame.visor = known(p.visor) ? p.visor : null;
@@ -168,6 +170,7 @@
     return /Android/.test(UA) && h >= 300 && h <= 540 ? 160/25.4 : h/68;
   }
   function readV1(pk, mode, talking, optical) {
+    frame.gamepads=[];
     frame.version = 1; frame.compat = true;
     frame.t = now() / 1000;
     var w = innerWidth, h = innerHeight;

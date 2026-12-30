@@ -24,7 +24,7 @@
   }
   const tick=()=>performance.now();
   function clear(h){
-    h.armed=false;h.closed=false;h.since=h.openSince=0;h.valid=false;h.used=false;
+    h.fromButton=false;h.armed=false;h.closed=false;h.since=h.openSince=0;h.valid=false;h.used=false;
     h.edge=-1e9;h.last=-1e9;h.swipe=0;h.speed?.set(0,0,0);
   }
   function sample(i,p,tracked,device){
@@ -39,7 +39,12 @@
     // Índice e polegar sozinhos são uma pinça, não um punho.
     const strength=(Math.min(c.middle,1.4)+Math.min(c.ring,1.4)+Math.min(c.pinkie,1.4))/3;
     h.strength=strength;
-    if(strength<.48){
+    if(device.grip || h.fromButton){
+      const down=!!GillaControls.actions['closed'+i];
+      if(down&&!h.closed){h.edge=now;h.used=false}
+      h.closed=down;h.fromButton=!!device.grip;h.armed=!down;h.since=h.openSince=0;
+      if(!down)h.used=false;
+    }else if(strength<.48){
       h.since=0;
       if(!h.openSince)h.openSince=now;
       if(now-h.openSince>=45){
@@ -53,6 +58,7 @@
         h.closed=true;h.armed=false;h.edge=now;h.used=false;
       }
     } else h.since=h.openSince=0;
+    if(h.virtual!==!!device.virtual){h.last=-1e9;h.virtual=!!device.virtual;h.previous.fromArray(device.joints)}
     local.fromArray(device.joints);
     if(dt>.002 && dt<.10 && h.previous.distanceToSquared(local)<.0225){
       tmp.copy(local).sub(h.previous).multiplyScalar(1/dt).applyQuaternion(g.camera.quaternion);
@@ -349,7 +355,7 @@
     },
     canPush(i,velocity){
       const h=hands[i];
-      if(!h.valid||h.closed||holding||h.speed.lengthSq()<.009||h.speed.dot(velocity)>=0)return false;
+      if(h.virtual||!h.valid||h.closed||holding||h.speed.lengthSq()<.009||h.speed.dot(velocity)>=0)return false;
       velocity.clampLength(0,h.speed.length()*2.15);
       return true;
     },

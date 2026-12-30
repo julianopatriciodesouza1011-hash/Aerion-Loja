@@ -12,4 +12,21 @@ html.aerion #touch-surface, html.aerion #mobileControls, html.aerion #actions { 
 /* sem WebGL 2 não há cena para desenhar os olhos: o aviso do jogo aparece como está */
 html.aerion body > #graphicsCompatibilityError { opacity: 1 !important; }
 /* a aba VR do menu do jogo configurava o modo VR antigo dele (SBS, giroscópio, câmera): dentro do Aerion o visor é o do launcher */
-html.aerion #menuTab-vr, html.aerion #menuPane-vr, html.aerion #orbit-vr { display: none !important; }
+html.aerion #orbit-vr { display: none !important; }
+
+/* O antigo espaço de VR agora mostra os controles do launcher. */
+#menuPane-vr .padTools,#menuPane-vr .padBindings,#menuPane-vr .padPages {
+  display:grid; gap:6px; margin:7px 0; grid-template-columns:repeat(2,minmax(0,1fr));
+}
+#menuPane-vr .padTools{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+#menuPane-vr .padPages{grid-template-columns:repeat(5,minmax(0,1fr))}
+#menuPane-vr button{font-size:11px; min-height:38px;padding:5px 7px;min-width:0}
+#menuPane-vr .padBindings button{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;min-height:48px}
+#menuPane-vr .padBindings strong{color:#ace6fa;text-align:right;font-weight:normal;font-size:10px}
+#menuPane-vr #padHint,#menuPane-vr #padSource{font-size:11px;line-height:1.65;text-align:center;color:#ffe098}
+#menuPane-vr #padSource{white-space:pre-wrap;color:#a3ecce}
+#menuPane-vr [hidden]{display:none!important}
+#menuPane-vr p{font-size:10px!important}
+@media(max-width:520px){#menuPane-vr .padBindings button{flex-direction:column;justify-content:center;gap:3px}html body #menuTabs button{font-size:9px!important}}
+
+#creatorCamera [hidden],html.aerion #creatorMonitorDock[hidden]{display:none!important}#creatorCamera #creatorStatus{color:#ffdc8b}#creatorCamera #creatorDownload a{color:#8eedff;display:block;padding:12px;overflow-wrap:anywhere}#creatorCamera #creatorExport{color:#8eedff!important}

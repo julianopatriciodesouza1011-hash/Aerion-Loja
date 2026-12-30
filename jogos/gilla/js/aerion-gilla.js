@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  var A = window.AerionBridge;
+  var A = window.AerionBridge, controls=window.GillaControls;
   if (!A) { window.__AER = { on: false }; return; }
 
   // Valores de ajuste. Nenhum foi calibrado num aparelho: são o ponto de partida.
@@ -148,7 +148,7 @@
   });
   setInterval(function () {
     // o launcher parou de mandar quadros (app em segundo plano, página fora do visor): o jogo volta a desenhar sozinho
-    if (AER.on && now() - lastFrameAt > 600) { AER.on = false; A.presenting = false; releaseAll(); }
+    if (AER.on && now() - lastFrameAt > 600) { AER.on = false; A.presenting = false; controls.clear(); }
   }, 200);
 
   // ---------------------------------------------------------------- cabeça
@@ -324,7 +324,14 @@
     }
   });
   AER.inputHand=inputHand;
-  function inputHand(i) { return A.frame.hands[swapSides ? 1-i : i]; }
+  function inputHand(i) { return controls.hands[i]; }
+  A.on('frame',function(F){
+    controls.tick(swapSides?[F.hands[1],F.hands[0]]:F.hands,ui,function(){barUntil=now()+4800});
+  });
+  function filmingInput(i){
+    const hit=p=>p?.hit?.panel.kind==='camera'||(p?.down&&p.panel?.kind==='camera');
+    return hit(pointers[i])||(hit(pointers[2])&&(controls.actions['grip'+i]||controls.actions['pinch'+i]||pointers[2].down));
+  }
   function hand(i, dt, player, camera) {
     var t = mats();
     var F = A.frame, h = inputHand(i), st = hands[i];
@@ -356,23 +363,30 @@
     if (!st.out) st.out = { floorContact: false, target: new t.Vector3(), orientation: new t.Quaternion(), curls: {}, stamp: 0, generation: 0, drive: false, pinch: false, cameraOnly: true, aerionPose: true };
     if (!st.last) st.last = new t.Vector3().copy(local);
     var o = st.out;
-    var jump = st.last.distanceTo(local) > TUNING.jumpGuard;
+    var source=h.virtual?'pad'+h.level:'camera';
+    if(st.source!==source){
+      if(st.source){st.transition=tNow+160;st.guardUntil=tNow+185;st.relock=!!st.grip;}
+      st.source=source;
+    }
+    var blending=tNow<st.transition;
+    var jump = !blending && st.last.distanceTo(local) > TUNING.jumpGuard;
     if (jump) {st.guardUntil=tNow+140;st.grip=null;}
     st.last.copy(local);
     if (jump || st.firstAt === tNow) o.target.copy(local);
+    else if(blending)o.target.lerp(local,1-Math.exp(-dt*19));
     else o.target.lerp(local, 1-Math.exp(-dt*(o.target.distanceToSquared(local) > 0.0025 ? 65 : 34)));
     // Filtre no espaço da câmera. Ao girar a cabeça a palma acompanha sem atraso.
     var measured=handOrientation(h,i,H.observed);
     if (!st.rotation) st.rotation=NEUTRAL.clone();
     // Rejeite uma inversão isolada de 180 graus, sem limitar voltas contínuas.
-    if (measured && st.gen===generation && st.rotation.angleTo(measured)>2.28) {
+    if (measured && !blending && st.gen===generation && st.rotation.angleTo(measured)>2.28) {
       if (st.badSince==null)st.badSince=tNow;
       if(tNow-st.badSince<65)measured=null;
     }else st.badSince=null;
     if (measured) {
       if (st.firstAt===tNow || st.gen!==generation) st.rotation.copy(measured);
       else {
-        var speed=st.rotation.angleTo(measured)>0.28?65:34;
+        var speed=blending?18:st.rotation.angleTo(measured)>0.28?65:34;
         st.rotation.slerp(measured,1-Math.exp(-speed*dt));
       }
       st.gen=generation;
@@ -382,8 +396,13 @@
     o.stamp = tNow;
     var c = o.curls;
     c.thumb = curl(h, 1); c.index = curl(h, 5); c.middle = curl(h, 9); c.ring = curl(h, 13); c.pinkie = curl(h, 17);
+    if(h.virtual)c.thumb=c.index=c.middle=c.ring=c.pinkie=0;
+    if(h.grip){
+      c.index=c.middle=c.ring=c.pinkie=h.grip*1.46;
+      c.thumb=h.grip*1.2;
+    }else if(h.buttonPinch)c.thumb=c.index=1.18;
     o.pinch = h.pinch;
-    o.drive = tNow - st.firstAt > TUNING.settleMs && tNow > st.guardUntil && !jump && !ui.handBusy(i) && !h.lost;
+    o.drive = tNow - st.firstAt > TUNING.settleMs && tNow > st.guardUntil && !jump && !ui.handBusy(i) && !filmingInput(i) && !h.lost;
     return o;
   }
 
@@ -462,7 +481,7 @@
   }
   AER.wall = function(i,arm,pose,world,player,allowed) {
     var st=hands[i], p=pointers[i], h=inputHand(i);
-    if (!allowed || !world || !world.bvh || !A.live || ui.blocksHands() || A.frame.systemUi) {
+    if (!allowed || !world || !world.bvh || !A.live || ui.blocksHands() || filmingInput(i) || A.frame.systemUi) {
       st.grip=null; return;
     }
     var t=T(), V=t.Vector3, w=st.wall || (st.wall={
@@ -476,12 +495,12 @@
     w.ray.origin.y=shoulder.y;
     var wrist=w.wrist.copy(pose.target).applyMatrix4(player.matrixWorld);
     var reach=arm.a+arm.b-0.006;
-    var closed=AER.gestures.hands[i].closed && !AER.gestures.holding && !G()?.sandbox.active && !G()?.modes.playerMonster;
+    var closed=(h?.grip?controls.actions['closed'+i]:AER.gestures.hands[i].closed) && !AER.gestures.holding && !G()?.sandbox.active && !G()?.modes.playerMonster;
     var pinch=h && !h.lost && ((pose.pinch && h.pinch)||closed) && !(p && (p.hit || (p.down && p.panel))) &&
       st.firstAt>=0 && now()-st.firstAt>=TUNING.settleMs && now()>=st.guardUntil;
     if(st.missing && !st.grip)return;
     var paused=st.missing && st.grip===world && now()-st.seenAt<180;
-    if(st.grip===world && h && (h.pinch||closed) && !h.lost && !st.missing && st.relock){
+    if(st.grip===world && h && (h.pinch||closed) && !h.lost && !st.missing && st.relock && now()>=st.guardUntil){
       w.offset.copy(w.anchor).sub(wrist);st.relock=false;
     }
     if(st.grip===world && h && (h.pinch||closed) && !h.lost && !st.missing && now()<st.guardUntil)paused=true;
@@ -580,7 +599,7 @@
     var pitch=lookPitch(),down=pitch < -0.42, b=F.head.basis;
     for(var i=0;i<2;i++){
       var h=inputHand(i),p=RUN.prev[i];
-      if(AER.gestures.busy(i)||pitch>0.62 || (i===0 && h && h.joints[1]>-.07 && h.joints[28]>h.joints[1]+.045) || (h && (h.pinch || h.lost || (h.conf>0&&h.conf<0.25))) || (pointers[i]&&pointers[i].down)){
+      if(h?.virtual||h?.grip||AER.gestures.busy(i)||pitch>0.62 || (i===0 && h && h.joints[1]>-.07 && h.joints[28]>h.joints[1]+.045) || (h && (h.pinch || h.lost || (h.conf>0&&h.conf<0.25))) || (pointers[i]&&pointers[i].down)){
         RUN.prev[i]=null;continue;
       }
       if(!h){
@@ -607,6 +626,7 @@
   function assist(dt,vel,grounded,yaw,arms){
     if(arms && holdWall(arms,vel)){resetRun();return}
     var time=now();
+    if(vel&&!A.frame.systemUi&&!ui.blocksHands()&&time-lastFrameAt<180&&!G()?.climber.active&&controls.move(dt,vel,grounded,yaw)){resetRun();return}
     if(!RUN.level || !vel || A.frame.systemUi || ui.blocksHands() || !tmp.ready ||
        time-lastFrameAt>180 || (RUN.active && time-RUN.lastMs>650) || (G() && G().climber.active)){resetRun();return}
     if(grounded)RUN.groundMs=time;
@@ -715,7 +735,7 @@
   }
   A.on('frame', function () { if (aerion && !document.getElementById('aerionRun')) addMenuRows(); });
 
-  function releaseAll() { resetRun(); for (var i = 0; i < 2; i++) { hands[i].firstAt = -1; hands[i].grip=null;hands[i].seenAt=-1e9; pointers[i] && pointerRelease(i, true); } }
+  function releaseAll() { resetRun();pointerRelease(2,true); for (var i = 0; i < 2; i++) { hands[i].firstAt = -1; hands[i].grip=null;hands[i].seenAt=-1e9; pointers[i] && pointerRelease(i, true); } }
 
   // ---------------------------------------------------------------- desenho nos olhos do launcher
   var R = { eyes: null, ui: null, ratio: 1, ratioAt: 0, lastT: 0, ema: 16.7, mask: null, started: false, frame: 0,
@@ -883,7 +903,7 @@
     if (tNow - FZ.at < 500) return;
     FZ.at = tNow;
     var g = G(), player = g && g.player, cam = g && g.camera;
-    var keep = function (o) { return o === player || o === cam; };
+    var keep = function (o) { return o === player || o === cam || o === g?.creatorCamera?.portable?.root; };
     // Reconstrua a lista só com descendentes da cena ativa. Remover um
     // grupo não zera o parent dos filhos e a lista antiga os retinha.
     FZ.next = FZ.next || [];
@@ -1084,7 +1104,7 @@
     blocksHands: function () { return !!(this.modal && this.modal.visible) || !!(kb && kb.open) || !!(chooser && chooser.open); },
     handBusy: function (i) { var p = pointers[i]; return !!(p && (p.hit || (p.down&&p.panel))); }
   };
-  var pointers = [null, null];
+  var pointers = [null, null, null];
   var kb = null, chooser = null, bar = null, hint = null, hintState = { until: 0, done: false };
 
   /** Dica das primeiras partidas: como correr com o assistente e onde fica o menu. */
@@ -1099,10 +1119,17 @@
       for (var px = size; px > 12; px--) { g.font = px + 'px GillaPixel, Silkscreen, monospace'; if (g.measureText(txt).width <= W - 56) break; }
       g.fillStyle = color; g.fillText(txt, W / 2, y);
     };
+    if(controls.active){
+      line('MENU  /  CONTROLES',34,'#f2e7a3',50);
+      line('Aperte o gatilho para fechar a mão.',26,'#e7edcb',108);
+      line('No menu, mire e solte o gatilho para escolher.',24,'#e7edcb',148);
+      line('Ajuste os botões e o rastreamento em Controles.',22,'#b9caa8',204);
+    }else{
     line('LEVANTE A PALMA PARA VER O MENU', 34, '#f2e7a3', 50);
     line('Olhe para baixo e mova uma mão para andar.', 26, '#e7edcb', 108);
     line('Alterne as mãos para correr. Faça pinça para escalar.', 26, '#e7edcb', 148);
     line('Aponte e faça pinça para abrir Salas ou Menu.', 23, '#b9caa8', 204);
+    }
     hint.tex.needsUpdate = true; hint.pxW = W; hint.pxH = Hh;
   }
 
@@ -1117,7 +1144,7 @@
     hint = makePanel(t, 'hint');
     this.clock=makePanel(t,'clock');
     this.clock.canvas.width=256;this.clock.canvas.height=44;
-    for (var i = 0; i < 2; i++) pointers[i] = makePointer(t, i);
+    for (var i = 0; i < 3; i++) pointers[i] = makePointer(t, i);
     ui.frame = makeFrame(t);
     var dirty = function () { mirror.dirty = true; barState.dirty = true; };
     new MutationObserver(dirty).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -1418,6 +1445,10 @@
     for(var h=0;h<priority.length;h++)if(shown(priority[h])&&!priority[h].disabled)
       items.push({el:priority[h],label:priority[h].innerText.slice(0,24),button:true});
     // O launcher 4.21.3 não envia a ação de abrir o menu do jogo.
+    var pull=document.getElementById('gillaCam');
+    if(pull&&R.started)items.push({el:pull,label:'Câmera',button:true});
+    const stop=document.getElementById('stopPortable');
+    if(stop&&!stop.hidden&&R.started)items.push({el:stop,label:'Parar e salvar',button:true});
     var menu = document.getElementById('menuToggle');
     if (menu && !menu.disabled && R.started && items.length<8)
       items.push({el:menu,label:'Menu',button:true});
@@ -1641,6 +1672,7 @@
   function pointerRelease(i, cancel) {
     var P = pointers[i];
     if (!P || !P.down) return;
+    if(P.panel?.kind==='camera')G()?.creatorCamera.portable.release(i,cancel,P.hit?.panel===P.panel?clientOf(P.hit):null);
     if (P.el && P.fired) { fire(P.el, cancel ? 'pointercancel' : 'pointerup', P.cx, P.cy, i); if (!cancel) fire(P.el, 'mouseup', P.cx, P.cy, i); }
     if (P.range && !cancel) setRange(P.range, P.cx, true);
     P.down = false; P.el = null; P.fired = false; P.scroll = null; P.range = null;
@@ -1648,7 +1680,7 @@
 
   function updatePointer(i, hand, panels, tNow) {
     var P = pointers[i], t = T();
-    if (hands[i].grabbing) {
+    if (hands[i]?.grabbing) {
       pointerRelease(i,true); P.hit = null; P.laser.visible = P.dot.visible = false;
       return;
     }
@@ -1659,7 +1691,7 @@
     for (var k = 0; k < panels.length; k++) { var h = intersect(panels[k], tmp.headP, dirW); if (h && (!best || h.dist < best.dist)) best = h; }
     if (best) { var bh = P.best || (P.best = {}); bh.panel = best.panel; bh.u = best.u; bh.v = best.v; bh.dist = best.dist; best = bh; }
     P.hit = best;
-    var pinch = hand.pinch && !AER.gestures.hands[i].closed;
+    var pinch = hand.pinch && (i===2 || !AER.gestures.hands[i].closed);
     // laser: do começo visível do ponteiro até o painel
     var from = V.from.set(hand.ray.o[0], hand.ray.o[1], hand.ray.o[2]).applyMatrix4(tmp.headM);
     if (best) {
@@ -1689,6 +1721,10 @@
       P.wallPinch=false;
       if (tNow - P.lastClick < 160) return;                 // nada de clique duplo sem querer
       P.down = true; P.downAt = tNow; P.downDir = dirW.clone(); P.panel = best && best.panel; P.fired = false;
+      if(P.panel?.kind==='camera'){
+        G().creatorCamera.portable.press(i,c,tmp.headP,dirW);
+        return;
+      }
       P.cx = c ? c.x : 0; P.cy = c ? c.y : 0; P.startY = P.cy;
       // a barra se reorganiza quando o HUD muda: o botão é o que estava embaixo da pinça quando ela começou
       var bh0 = best && best.panel.kind === 'bar' ? hitIn(bar.hits, c) : null;
@@ -1712,7 +1748,8 @@
       return;
     }
     if (pinch && P.down) {
-      if(hands[i].grip)P.wallPinch=true;
+      if(P.panel?.kind==='camera'){G().creatorCamera.portable.hold(i,tmp.headP,dirW);return}
+      if(hands[i]?.grip)P.wallPinch=true;
       if(P.dragPart && P.el){
         P.cx=P.startX+(hand.joints[0]-P.jx)*1450;
         P.cy=P.startY-(hand.joints[1]-P.jy)*1450;
@@ -1736,6 +1773,7 @@
       var cx = P.cx, cy = P.cy;
       pointerRelease(i, false);
       P.lastClick = tNow;
+      if(panel?.kind==='camera')return;
       if (P.dragPart || scrolled || ranged || !quick) return;
       if (panel && panel.kind === 'modal' && el2) { A.sfx('tap'); activate(el2, cx, cy); return; }
       if (panel && panel.kind === 'bar') {
@@ -1749,7 +1787,7 @@
         if (ch) { A.sfx('tap'); var s = chooser.sel; s.value = ch.opt.value; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); chooser.open = false; mirror.dirty = true; }
         return;
       }
-      if (!AER.gestures.busy(i)&&!hands[i].grip&&!P.wallPinch && !panel && !ui.modal.visible && !kb.open && !chooser.open && !A.frame.systemUi) { if (worldTap(dirW)) A.haptic(false); }
+      if (i!==2&&!AER.gestures.busy(i)&&!hands[i].grip&&!P.wallPinch && !panel && !ui.modal.visible && !kb.open && !chooser.open && !A.frame.systemUi) { if (worldTap(dirW)) A.haptic(false); }
       return;
     }
     // só passando por cima: destaque e som baixo
@@ -1763,7 +1801,7 @@
   function hitIn(list, c) { if (!list || !c) return null; for (var k = 0; k < list.length; k++) { var h = list[k]; if (c.x >= h.x && c.x <= h.x + h.w && c.y >= h.y && c.y <= h.y + h.h) return h; } return null; }
 
   function highlight() {
-    var f = ui.frame, el = (pointers[0] && pointers[0].hoverEl) || (pointers[1] && pointers[1].hoverEl);
+    var f = ui.frame, el = pointers[2]?.hoverEl || (pointers[0] && pointers[0].hoverEl) || (pointers[1] && pointers[1].hoverEl);
     var p = ui.modal;
     if (!el || !p.visible || !el.isConnected) { f.group.visible = false; return; }
     var r = el.getBoundingClientRect(), c = p.crop;
@@ -1784,7 +1822,7 @@
     if (tNow - mirror.at > (mirror.dirty ? 78 : 320) * PROFILE.ui) {
       var root = topModal();
       mirror.at = tNow;
-      if (root !== mirror.root) { mirror.root = root; modal.yaw = null; mirror.dirty = true; for (var i = 0; i < 2; i++) pointerRelease(i, true); }
+      if (root !== mirror.root) { mirror.root = root; modal.yaw = null; mirror.dirty = true; for (var i = 0; i < 3; i++) pointerRelease(i, true); }
       var live = root && root.querySelector && root.querySelector('canvas');        // tela de carregamento animada
       if (root && (mirror.dirty || live)) { modal.crop = cropOf(root); rasterize(modal, root, modal.crop); mirror.dirty = false; }
       modal.root = root;
@@ -1832,7 +1870,7 @@
       showActions=
         (game.network.connected && engine[engine.area]?.phase===0);
     }
-    for(var bi=0;bi<2;bi++)if(pointers[bi].hit?.panel===bar || (pointers[bi].down && pointers[bi].panel===bar))barUntil=tNow+1800;
+    for(var bi=0;bi<3;bi++)if(pointers[bi].hit?.panel===bar || (pointers[bi].down && pointers[bi].panel===bar))barUntil=tNow+1800;
     bar.visible=(showActions || tNow<barUntil) && !modal.visible && !kb.open && !chooser.open && barState.items.length>0;
     bar.mesh.visible=bar.visible;
     if(bar.visible){
@@ -1853,10 +1891,20 @@
     if (hint.mesh.visible) { var hw = fitWidth(1.1, 0.55); place(hint, hw, hw * hint.pxH / hint.pxW, 1.1, 0.12, 0, 0.8); }
     // ponteiros: só com algo da interface à vista (no resto da partida a visão fica limpa)
     var panels = [kb, chooser, modal, bar].filter(function (p) { return p.mesh.visible; });
-    for (var h = 0; h < 2; h++) {
-      var hand = inputHand(h), P = pointers[h];
+    var device=game?.creatorCamera?.portable;
+    var camActive=device?.canPoint(tmp.headP)&&!ui.blocksHands()&&!bar.visible;
+    if(camActive)panels.push(device.panel);
+    var pad=controls.pointing(ui.blocksHands(),bar.visible||camActive);
+    for (var h = 0; h < 3; h++) {
+      var hand = h===2?pad:inputHand(h), P = pointers[h];
+      if(h!==2&&panels.length&&(hand?.virtual||hand?.buttonPinch)&&
+         (!camActive||pointers[2].hit||pointers[2].down||!hand?.buttonPinch))hand=null;
       if (!hand || hand.lost || A.frame.systemUi) { pointerRelease(h, true); P.laser.visible = P.dot.visible = false; P.hit = null; P.hoverEl = null; continue; }
       updatePointer(h, hand, panels, tNow);
+    }
+    if(camActive){
+      var hover=pointers.find(p=>p.hit?.panel===device.panel);
+      device.hover(hover?clientOf(hover.hit):null);
     }
     highlight();
   };

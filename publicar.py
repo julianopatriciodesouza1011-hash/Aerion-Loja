@@ -22,12 +22,12 @@ for folder in sorted(root.iterdir()):
     assert isinstance(game.get("online",False), bool) and type(game.get("order",0)) == int, folder
     assert type(game.get("controller",False)) is bool, folder
     if game.get("controller"):
-        assert folder.name != "gilla", "Gilla usa apenas rastreamento das mãos."
         assert (folder/"index.html").is_file(), "Controle requer jogo hospedado na loja"
     if (folder / "index.html").is_file():
         assert "web" not in game, folder
         shutil.copytree(folder, out / "jogos" / folder.name, dirs_exist_ok=True)
-        if game.get("controller"):
+        # O Gilla já recebe aerionPadFrame e oferece remapeamento no visor.
+        if game.get("controller") and folder.name != "gilla":
             import hashlib
             dest = out/"jogos"/folder.name
             pad = Path("aerion-pad.js").read_bytes()
