@@ -1,0 +1,25 @@
+HELIOS 1.0 · Experiência interativa do Sistema Solar
+
+Referência visual e de gestos
+Vídeo de 46,33 s fornecido pelo solicitante. A reprodução usa modelos gerados em tempo real. Nenhum quadro, legenda, áudio ou marca do vídeo foi incorporado ao jogo.
+
+Mapas de superfície e nuvens
+Solar System Scope • https://www.solarsystemscope.com/textures/
+Creative Commons Attribution 4.0 International • https://creativecommons.org/licenses/by/4.0/
+Mapas 2K de Sol, Mercúrio, atmosfera de Vênus, Terra diurna, nuvens da Terra, Marte, Júpiter, Saturno, Urano, Netuno e céu com a Via Láctea. Arquivos renomeados. Projeção esférica, luz, ajustes de cor, animações, efeitos e miniaturas aplicados no jogo.
+
+Pluto Color Map • NASA / Johns Hopkins University Applied Physics Laboratory / Southwest Research Institute
+https://science.nasa.gov/photojournal/pluto-color-map/
+Mosaico da New Horizons. O material clareia a cor e reflete parte do mapa para preencher a região austral sem cobertura. Essa parte é ilustrativa.
+
+Dados astronômicos arredondados e adaptados para português
+https://science.nasa.gov/solar-system/planets/
+https://science.nasa.gov/solar-system/solar-system-facts/
+https://science.nasa.gov/uranus/facts/
+https://science.nasa.gov/sun/facts/
+https://science.nasa.gov/resource/solar-system-sizes/
+As cores, velocidades e inclinações foram escolhidas para visualização. A anotação Tempestade do Polo Sul segue o vídeo e é uma ilustração. O jogo não indica observação meteorológica atual. As posições na faixa de comparação não são distâncias orbitais.
+
+Three.js 0.180.0, licença MIT em THREE-LICENSE.txt.
+Ponte genérica do Aerion fornecida no projeto local Gilla-Aerion-VR. Chave de armazenamento separada para o Helios. Nenhum mapa, personagem, regra ou áudio do Gilla.
+Sala de demonstração criada com OpenAI ImageGen. Áudio sintetizado em tempo real com Web Audio.
