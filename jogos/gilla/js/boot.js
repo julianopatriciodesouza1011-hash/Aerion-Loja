@@ -73,17 +73,17 @@
     const t = (now - t0) / 1000, s = t - 0.6;
     shown = Math.abs(prog - shown) <= dt * 1.5 ? prog : shown + Math.sign(prog - shown) * dt * 1.5;
     // No autoplay sound or network access in the mobile adaptation.
-    if (state === 'loading' && done && headReady && t >= 4.5 && shown >= 1) { state = 'ready'; menu.classList.add('on'); if (readyCb) readyCb(); }
+    if (state === 'loading' && done && headReady && t >= 0.45) { state = 'ready'; menu.classList.add('on'); if (readyCb) readyCb(); }
     let idx = s < STEP_AT[1] ? 0 : s < STEP_AT[2] ? 1 : s < STEP_AT[3] ? 2 : 3, levels = idx === 3 ? 6 : 3, gain = 0, reveal = 0;
     if (s > 0) { const up = clamp01(s / 0.8); gain = (1 - (1 - up) * (1 - up)) * 0.7 + 0.3; reveal = Math.min(s * 3 + 0.36, 1.5); }
     if (s < STEP_AT[3]) gain *= (1 - Math.max(s, 0) / STEP_AT[3]) * -0.3 * hash(Math.floor(t * 14)) + 1;
-    let wordsGain = clamp01((s - 0.9) / 0.6);
+    let wordsGain = bootNote ? 1 : clamp01((s - 0.9) / 0.6);
     if (state === 'exiting') {
-      const e = clamp01((t - exitAt) / 0.9);
+      const e = clamp01((t - exitAt) / 0.24);
       idx = Math.min(idx, 3 - Math.floor(e * 3.99)); gain *= 1 - e; levels = 3; wordsGain *= 1 - clamp01(e * 1.6);
       if (e >= 1) {
         boot.classList.add('out');
-        setTimeout(() => { boot.hidden = true; boot.classList.remove('out'); }, 460);
+        setTimeout(() => { boot.hidden = true; boot.classList.remove('out'); }, 300);
         state = 'hidden'; const cb = exitCb; exitCb = null; if (cb) cb(); return;
       }
     }
@@ -94,7 +94,7 @@
     }
     g.fillStyle = '#000'; g.fillRect(0, 0, cvs.width, cvs.height);
     if (s > 0 && headReady) drawHead(STEPS[idx], gain, levels, reveal, shove, bandX, bandY);
-    drawWords(state === 'loading' ? 'LOADING ' + Math.round(shown * 100) + '%' : 'READY', state === 'loading' ? shown : 1, wordsGain);
+    drawWords(state === 'loading' ? 'CARREGANDO ' + Math.round(shown * 100) + '%' : 'PRONTO', state === 'loading' ? shown : 1, wordsGain);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

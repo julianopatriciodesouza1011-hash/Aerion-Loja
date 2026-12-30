@@ -1,0 +1,47 @@
+html body #computerPanel,html body #nameScreen{background:#050e11a6!important;border:0!important;padding:12px;backdrop-filter:blur(4px)}
+html body #computerPanel #roomCard,html body #nameScreen>section{width:min(596px,100%)!important;max-height:100%;overflow:auto;background:#101c1f!important;border:2px solid #64878a!important;border-top:5px solid #c1fa75!important;box-shadow:0 12px 55px #0007!important;border-radius:9px!important;padding:24px 26px;color:#f6fff9;scrollbar-color:#86a892 #172729}
+html body #computerPanel [hidden]{display:none!important}
+html body #computerPanel header{margin-bottom:14px}
+html body #computerPanel .cpTag,html body #nameScreen small,html body #cpShare small{font:700 11px Arial,sans-serif!important;color:#c1fa75!important;letter-spacing:2px!important}
+html body #computerPanel h2,html body #nameScreen h1{font:22px GillaPixel,monospace!important;margin:8px 0 0;line-height:1.35!important}
+html body #computerPanel button,html body #computerPanel input,html body #nameScreen button,html body #nameScreen input,html body button#computerEnter{background:#1e3136!important;color:#eefaf5!important;border:1px solid #547278!important;border-radius:6px!important;font:700 16px Arial,sans-serif!important;padding:10px 16px;min-height:46px;line-height:1.25!important;touch-action:manipulation}
+html body #computerPanel #cpCreate,html body #computerPanel #cpMonster,html body #nameScreen #playerNamePlay{background:#c1fa75!important;color:#142113!important;border-color:#d9ffac!important}
+html body #computerPanel button:hover,html body button#computerEnter:hover{filter:brightness(1.20)}
+html body #computerPanel #cpStatus,html body #computerPanel #cpPlayers,html body #computerPanel p,html body #computerPanel #cpRound,html body #computerPanel #cpError,html body #nameScreen p,html body #nameScreen label,html body #computerPanel label{font:15px/1.4 Arial,sans-serif!important;color:#c5d7d9}
+html body #computerPanel #cpError,html body #nameScreen #playerNameError{color:#ffad9d;margin:6px 0}
+html body #nameScreen #playerNameError:empty{display:none}
+html body #nameScreen>section{width:min(440px,100%)!important}
+html body #nameScreen input,html body #computerPanel #cpCode{background:#091315!important;font:700 20px monospace!important;user-select:text}
+html body #cpStart,html body #cpShare{display:flex;align-items:center;gap:14px;margin:18px 0 16px}
+html body #cpShare{background:#172c2d;border-radius:7px;justify-content:space-between;padding:15px 18px}
+html body #computerPanel #cpCreate{flex:1;min-height:56px}
+#cpEntry{flex:1.45;display:flex;gap:8px;min-width:0}
+html body #computerPanel #cpEntry #cpCode{flex:1;min-width:0;min-height:56px;letter-spacing:1px!important;padding:8px;text-align:center}
+html body #computerPanel #cpCode::placeholder{font:16px Arial!important;letter-spacing:0!important;text-transform:none;color:#a4bdbb}
+html body #computerPanel #cpJoin{background:#275f61!important;border-color:#64bbb0!important}
+html body #computerPanel #cpRoom{color:#e9ffcd;letter-spacing:5px!important;font:bold clamp(26px,5vw,40px)/1.1 monospace!important;margin:6px 0 0;user-select:text}
+html body #cpLinks,html body #cpGames{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0 10px}
+#cpGames button{flex:1}
+html body #computerPanel #cpMore,html body #computerPanel #cpLeave{background:#142226!important;border:1px solid #364e55!important;font-size:14px!important;color:#bcd9dc!important}
+html body #computerPanel #cpLeave{color:#ffb6a0!important}
+html body #computerPanel .cpHelp,html body #nameScreen .nameFoot{font-size:13px!important;color:#9bb2b6;margin:10px 0 0;max-width:none}
+html body #computerPanel #cpPlayers{max-height:66px;overflow:auto;color:#e0ffad}
+html body button#computerEnter{left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));transform:none;color:#d2ffa0!important;border:1px solid #a4cc88!important;min-height:44px;z-index:19}
+html body.menu-open #computerEnter,html body.computer-open #computerEnter{display:none!important}
+@media(max-width:550px){html body #cpStart{display:grid;gap:8px}#cpOr{text-align:center}html body #computerPanel #roomCard{padding:16px}html body #computerPanel h2{font-size:17px!important}html body #cpShare{padding:10px}html body #computerPanel #cpRoom{letter-spacing:2px!important}}
+@media(max-height:480px){html body #computerPanel #roomCard,html body #nameScreen>section{padding:12px 18px}html body #cpStart,html body #cpShare,html body #cpLinks,html body #cpGames,html body #computerPanel header{margin:6px 0}html body #cpShare{padding:8px 12px}html body #nameScreen p,html body #nameScreen label{margin:6px 0}html body #computerPanel h2{font-size:18px!important}}
+#voteShortcuts{position:fixed;display:flex;top:86px;left:50%;transform:translateX(-50%);gap:6px;z-index:25;width:max-content;max-width:94vw}
+#voteShortcuts[hidden]{display:none}
+html body #voteShortcuts button{font:700 14px Arial!important;min-height:46px;background:#14272aee!important;border:1px solid #759392!important;border-radius:6px!important;touch-action:manipulation}
+html body #voteShortcuts button[aria-pressed=true]{color:#142211!important;background:#c1fa75!important}
+html body #roomInvitation{z-index:165!important}
+html body #touch-surface .hand-zone{opacity:0!important}html.aerion #touch-surface{display:none!important}
+html body #touch-surface,html body #mobileControls,html body #mobileActions,html body #tutorialModes{display:none!important}
+html body #monsterChooser section{max-width:820px}
+html body #monsterOptions button{border-radius:8px!important;background:#152729!important;border:2px solid #53736c!important}
+html body #monsterOptions button b{color:#c1fa75}
+html body #monsterChooser p,html body #monsterOptions small{font:16px Arial,sans-serif!important;color:#c4d9cf}
+html body #monsterOptions button:hover{border-color:#c1fa75!important}
+html.aerion body>canvas:not(#aerionScene):not(#aerionLensMask){opacity:0!important;pointer-events:none!important}
+html body #computerPanel #cpEnter{flex:1;min-height:56px;background:#245154!important;border:1px solid #80cabf!important}
+html body :is(#grabBtn,#onlinePartTargets,#partTargets,#releaseGillaBtn,#ripBtn,#throwBtn,#smashBtn,#crushStrike,#testRelease,#sandboxProp,#rotBladeControls,#swimUp,#swimDown){display:none!important}

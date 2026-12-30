@@ -81,20 +81,30 @@
     frame.screen.w = sw; frame.screen.h = sh; frame.screen.density = finite(p.screen && p.screen[2], 1);
     // pontos do launcher → px CSS desta página (iguais com viewport=device-width; a conta cobre o resto)
     var kx = innerWidth / Math.max(1, sw), ky = innerHeight / Math.max(1, sh);
-    frame.stereo = !!p.stereo;
+    frame.stereo = p.stereo!==false;
     frame.focal = finite(p.focal, 300) * kx;
     frame.halfIpd = finite(p.halfIpd, 0.016);
     frame.mirrored = !!p.mirrored;
     if (p.lens) { frame.lens.k = finite(p.lens.k, LENS.barrelK); frame.lens.s = finite(p.lens.s, LENS.barrelS); }
     var es = Array.isArray(p.eyes) ? p.eyes : [];
+    // O pacote novo pode fornecer projeções assimétricas para cada lente.
     frame.eyeCount = Math.min(2, es.length);
     for (var i = 0; i < frame.eyeCount; i++) {
       var e = es[i], o = frame.eyes[i], vp = e.vp || [0, 0, 1, 1];
       o.x = finite(vp[0], 0) * kx; o.y = finite(vp[1], 0) * ky; o.w = Math.max(1, finite(vp[2], 1) * kx); o.h = Math.max(1, finite(vp[3], 1) * ky);
-      o.offset = finite(e.offset, 0);
-      o.focal = frame.focal;
-      o.fovY = finite(e.fovY, 60);
-      projection(o.focal, o.w, o.h, 0.05, 1000, o.proj);
+      o.offset = finite(e.offset,frame.eyeCount===2 && frame.stereo ? (i?1:-1)*frame.halfIpd : 0);
+      var m=e.proj || e.projection || e.projectionMatrix;
+      var valid=m && m.length===16 && m[0]>0 && m[5]>0 && Math.abs(m[11]+1)<.001 && Math.abs(m[15])<.001;
+      if(valid)for(var a=0;a<16;a++)if(!Number.isFinite(m[a])){valid=false;break;}
+      if(valid){
+        o.proj.set(m);o.focal=m[0]*o.w/2;
+      }else{
+        var fy=finite(e.fovY,finite(p.fovY,0));
+        var focal=finite(e.focal,finite(p.focal,0));
+        o.focal=focal>0 ? focal*kx : fy>1 && fy<179 ? o.h*.5/Math.tan(fy*Math.PI/360) : frame.focal;
+        projection(o.focal,o.w,o.h,0.05,1000,o.proj);
+      }
+      o.fovY=2*Math.atan(1/o.proj[5])*180/Math.PI;
     }
     var h = p.head || {}, b = frame.head.basis;
     var r = h.r || [1, 0, 0], u = h.u || [0, 1, 0], bk = h.b || [0, 0, 1], ps = h.p || [0, 0, 0];
@@ -183,15 +193,15 @@
       lx = Math.max(0,Math.round((w-sep-side)/2));
       rx = Math.min(w-side,Math.round((w+sep-side)/2));
     }
-    var aspect = finite(pk[4], 4 / 3);
+    var aspect = Math.max(0.1,finite(pk[4], 4 / 3));
     var imgAspect = Math.max(aspect, 1 / Math.max(aspect, 1e-3));      // lado maior / menor da imagem
     // XrScene: focal = 0,5·lado maior em pontos / tan(fov/2), com a imagem cobrindo o olho quadrado
-    var focal = 0.5 * side * imgAspect / Math.tan(V1.fovLongDeg * Math.PI / 360);
-    frame.stereo = true; frame.focal = focal; frame.halfIpd = V1.halfIpd; frame.eyeCount = 2;
+    var focal = finite(optical && optical.focal,0.5 * side * imgAspect / Math.tan(V1.fovLongDeg * Math.PI / 360));
+    frame.stereo = true; frame.focal = focal; frame.halfIpd = finite(optical && optical.halfIpd,V1.halfIpd); frame.eyeCount = 2;
     frame.mirrored = !!pk[3];
     for (var i = 0; i < 2; i++) {
       var o = frame.eyes[i];
-      o.x = i ? rx : lx; o.y = top; o.w = side; o.h = side; o.offset = i ? V1.halfIpd : -V1.halfIpd; o.focal = focal;
+      o.x = i ? rx : lx; o.y = top; o.w = side; o.h = side; o.offset = i ? frame.halfIpd : -frame.halfIpd; o.focal = focal;
       o.fovY = 2 * Math.atan(side / 2 / focal) * 180 / Math.PI;
       projection(focal, side, side, 0.05, 1000, o.proj);
     }
@@ -210,6 +220,7 @@
       var row = pk[r];
       if (!Array.isArray(row) || !Array.isArray(row[1]) || row[1].length !== 63) continue;
       var s = row[0] === 0 ? 0 : 1, xyz = row[1];
+      if (!xyz.every(Number.isFinite)) continue;
       if (frame.hands[s]) continue;
       var d = frame.slots[s];
       for (var q = 0; q < 63; q++) d.image[q] = finite(xyz[q], 0);
