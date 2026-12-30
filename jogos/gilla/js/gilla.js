@@ -28804,15 +28804,19 @@ uniform sampler2D uFurMask;
             /^eye_[LR]$/i.test(d.name) &&
             u.push({ b: d, q: d.quaternion.clone() }));
       }),
-        (o = { meshes: c, eyes: u, mouth: 0, scream: 0 }),
+        (o = { meshes: c, eyes: u, mouth: 0, scream: 0,
+          morphs: c.map(mesh => Object.keys(mesh.morphTargetDictionary)),
+          gazeQ: new rt(), gazeEuler: new gn() }),
         Iy.set(i, o));
     }
     let s = Math.min(1, Math.max(0, e) * 9),
       a = Math.max(0, (s - 0.64) / 0.36);
     ((o.mouth = st.damp(o.mouth, s * (0.8 + 0.2 * Math.sin(n * 19)), 14, t)),
       (o.scream = st.damp(o.scream, a, 10, t)));
-    for (let c of o.meshes)
-      for (let [u, d] of Object.entries(c.morphTargetDictionary))
+    for (let j = 0; j < o.meshes.length; j++) {
+      const c = o.meshes[j];
+      for (const u of o.morphs[j]) {
+        const d = c.morphTargetDictionary[u];
         (/mouth.?open/i.test(u) &&
           (c.morphTargetInfluences[d] = o.mouth * (1 - o.scream * 0.4)),
           /scream/i.test(u) && (c.morphTargetInfluences[d] = o.scream),
@@ -28821,24 +28825,26 @@ uniform sampler2D uFurMask;
               1,
               o.mouth * 0.65 + o.scream * 0.5,
             )));
+      }
+    }
     for (let c of o.eyes) {
       let u = st.clamp(r[0] || 0, -0.45, 0.45),
         d = st.clamp(r[1] || 0, -0.3, 0.3);
-      c.b.quaternion.copy(c.q).multiply(new rt().setFromEuler(new gn(d, u, 0)));
+      c.b.quaternion.copy(c.q).multiply(o.gazeQ.setFromEuler(o.gazeEuler.set(d, u, 0)));
     }
     return {
       mouth: o.mouth,
       scream: o.scream,
-      morphs: o.meshes.map((c) => Object.keys(c.morphTargetDictionary)),
+      morphs: o.morphs,
     };
   }
   var nn = !!window.__AERlite,
     Dr = Object.freeze({
       lite: nn,
       name: nn ? "Lite" : "Normal",
-      maxTexture: nn ? 512 : 1 / 0,
+      maxTexture: nn ? window.__AERtexMax || 512 : 1 / 0,
       lightmapTexture: nn ? 1024 : 1 / 0,
-      maxFPS: nn ? 30 : 60,
+      maxFPS: nn && !window.AerionBridge?.inAerion ? 30 : 60,
       decorations: nn ? 24 : 100,
       maxParticles: nn ? 48 : 320,
       maxStains: nn ? 16 : 96,
@@ -35349,7 +35355,7 @@ a=extmap-allow-mixed`) !== -1
       }),
     };
   }
-  var wx = "0.51",
+  var wx = "0.52",
     Tx = "gilamobi-app-updates-v1";
   var Ax = {
     host: "0.peerjs.com",
@@ -42222,6 +42228,15 @@ Bom jogo!`,
     };
   }
   function lv({ network: i, modes: e, sandbox: t }) {
+    const samples=new WeakMap();
+    function buffer(analyser) {
+      let data=samples.get(analyser);
+      if (!data || data.length!==analyser.fftSize) {
+        data=new Float32Array(analyser.fftSize);
+        samples.set(analyser,data);
+      }
+      return data;
+    }
     let n = null,
       r = null,
       o = null,
@@ -42663,7 +42678,7 @@ Bom jogo!`,
         s.parameters
           .get("pitch")
           .setTargetAtTime(oe ? 0.73 : 1.24, n.currentTime, 0.08));
-      let fe = new Float32Array(u.fftSize);
+      let fe = buffer(u);
       (u.getFloatTimeDomainData(fe),
         (S = Math.sqrt(fe.reduce((C, K) => C + K * K, 0) / fe.length)));
       let ge = 0;
@@ -42688,7 +42703,7 @@ Bom jogo!`,
             ),
           K.analyser)
         ) {
-          let le = new Float32Array(K.analyser.fftSize);
+          let le = buffer(K.analyser);
           (K.analyser.getFloatTimeDomainData(le),
             (K.level = Math.sqrt(
               le.reduce((se, Se) => se + Se * Se, 0) / le.length,
@@ -43000,227 +43015,209 @@ Bom jogo!`,
       }
     );
   }
-  var hv = "gilamobi48-public-directory-1",
-    fv = {
-      host: "0.peerjs.com",
-      port: 443,
-      path: "/",
-      secure: !0,
-      debug: 0,
-      config: { iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }] },
-    };
-  function pv(i) {
-    if (ni()) return dv(i);
-    let e = null,
-      t = null,
-      n = null,
-      r = null,
-      o = [],
-      s = "",
-      a = !1,
-      c = 0,
-      u = 0,
-      d = null,
-      l = new Map(),
-      h = new Set(),
-      f = new Set(),
-      p = (T) =>
-        String(T || "")
-          .replace(/[^\p{L}\p{N} ._!–-]/gu, "")
-          .slice(0, 36),
-      y = () => ({
-        rooms: o.map((T) => ({ ...T })),
-        error: s,
-        connected: !!(n != null && n.open),
-        published: !!r,
-      }),
-      m = () => {
-        for (let T of f) T(y());
-      };
-    function g(T, x) {
-      if (!x || typeof x != "object" || JSON.stringify(x).length > 1024) return;
-      let b = Date.now();
-      if (x.t === "list") {
-        h.add(T);
-        let _ = [...l.values()]
-          .filter((E) => E.until > b && E.players < 15)
-          .map(({ until: E, owner: R, ...O }) => O);
-        T.send({ t: "rooms", rooms: _.slice(0, 100) });
-      } else if (
-        x.t === "publish" &&
-        /^[A-Z2-9]{6}$/.test(x.code) &&
-        Number.isInteger(x.players) &&
-        x.players > 0 &&
-        x.players <= 15
-      ) {
-        if (l.size >= 100 && !l.has(T.peer)) return;
-        l.set(T.peer, {
-          code: x.code,
-          title: p(x.title) || "Sala Gilla",
-          players: x.players,
-          max: 15,
-          mode: ["base", "monster", "splash", "sandbox"].includes(x.mode)
-            ? x.mode
-            : "base",
-          owner: T.peer,
-          until: b + 24e3,
-        });
-      } else x.t === "remove" && l.delete(T.peer);
-    }
-    function M() {
-      if (t || Date.now() - u < 5e3) return;
-      u = Date.now();
-      let T = (t = new Zi(hv, fv));
-      (T.on("error", () => {
-        t === T && (T.destroy(), (t = null));
-      }),
-        T.on("connection", (x) => {
-          let b = 0,
-            _ = Date.now();
-          (x.on("data", (E) => {
-            if (
-              (Date.now() - _ > 1e3 && ((_ = Date.now()), (b = 0)), ++b > 8)
-            ) {
-              x.close();
-              return;
-            }
-            g(x, E);
-          }),
-            x.on("close", () => h.delete(x)));
-        }),
-        T.on("disconnected", () => {
-          if (!T.destroyed)
-            try {
-              T.reconnect();
-            } catch {}
-        }),
-        T.on("open", () => {
-          ((s = ""), v());
-        }));
-    }
-    function v() {
-      if (!(e != null && e.open) || (n != null && n.open) || n) return;
-      let T = (n = e.connect(hv, {
-          reliable: !0,
-          serialization: "json",
-          metadata: { app: "GilaMobi directory", version: 48 },
-        })),
-        x = () => {
-          n === T &&
-            ((n = null),
-            (s =
-              "Lista P2P indispon\xEDvel nesta rede. Voc\xEA ainda pode entrar por c\xF3digo."),
-            m());
-        };
-      (T.on("open", () => {
-        ((s = ""), A(), w());
-      }),
-        T.on("data", (b) => {
-          (b == null ? void 0 : b.t) !== "rooms" ||
-            !Array.isArray(b.rooms) ||
-            ((o = b.rooms
-              .slice(0, 100)
-              .filter(
-                (_) =>
-                  /^[A-Z2-9]{6}$/.test(_.code) &&
-                  Number.isInteger(_.players) &&
-                  _.players > 0 &&
-                  _.players < 15,
-              )
-              .map((_) => ({
-                code: _.code,
-                title: p(_.title),
-                players: _.players,
-                mode: _.mode,
-              }))),
-            (s = ""),
-            m());
-        }),
-        T.on("close", x),
-        T.on("error", x),
-        setTimeout(() => {
-          n === T && !T.open && (T.close(), x(), M());
-        }, 4500));
-    }
-    function S() {
-      a ||
-        ((a = !0),
-        (e = new Zi(
-          "gilamobi48-dir-" +
-            Array.from(crypto.getRandomValues(new Uint8Array(16)), (T) =>
-              T.toString(16).padStart(2, "0"),
-            ).join(""),
-          fv,
-        )),
-        e.on("open", v),
-        e.on("error", (T) => {
-          T.type === "peer-unavailable"
-            ? (n == null || n.close(), (n = null), M())
-            : ((s = "N\xE3o foi poss\xEDvel consultar a lista P2P."), m());
-        }),
-        e.on("disconnected", () => {
-          if (!e.destroyed)
-            try {
-              e.reconnect();
-            } catch {}
-        }));
-    }
-    function A() {
-      var x;
-      if (!(n != null && n.open)) return;
-      let T = i.getState();
-      r && T.connected && T.isHost
-        ? n.send({
-            t: "publish",
-            code: T.code,
-            title: r,
-            players: T.players,
-            mode:
-              d ||
-              ((x = T.roster.find((b) => b.id === T.id)) == null
-                ? void 0
-                : x.area) ||
-              "base",
-          })
-        : n.send({ t: "remove" });
-    }
-    function w() {
-      (S(),
-        (c = Date.now()),
-        n != null && n.open ? n.send({ t: "list" }) : v());
-    }
-    return (
-      setInterval(() => {
-        if (a) {
-          for (let [T, x] of l) x.until < Date.now() && l.delete(T);
-          ((n != null && n.open) || v(), A(), w());
-        }
-      }, 6500),
-      i.subscribe(() => {
-        !i.connected && r ? ((r = null), A()) : r && A();
-      }),
-      window.addEventListener("pagehide", () => {
-        (n != null && n.open && n.send({ t: "remove" }),
-          t == null || t.destroy(),
-          e == null || e.destroy());
-      }),
-      {
-        refresh: w,
-        publish(T, x = null) {
-          d = x;
-          let b = i.getState();
-          !b.connected ||
-            !b.isHost ||
-            ((r = p(T) || b.profile.name + " e amigos"), S(), A(), w(), m());
-        },
-        unpublish() {
-          ((r = null), A(), w(), m());
-        },
-        getState: y,
-        subscribe: (T) => (f.add(T), () => f.delete(T)),
-      }
-    );
+  function gillaIce() {
+    // Use os servidores do PeerJS e aceite uma configuração temporária do launcher.
+    const supplied = window.AerionBridge?.iceServers;
+    return {iceServers:[
+      {urls:["stun:stun.l.google.com:19302","stun:stun1.l.google.com:19302"]},
+      ...(Array.isArray(supplied) && supplied.length ? supplied : rx.iceServers.slice(1))
+    ]};
   }
+
+  // Somente anfitriões que escolheram divulgar a sala disputam o diretório.
+  // A sala e o diretório usam conexões distintas. Uma falha da lista não fecha o jogo.
+  function pv(network) {
+    if (ni()) return dv(network);
+    const key = "aerion-gilla-rooms-52";
+    const listeners = new Set(), listings = new Map(), readers = new Set();
+    const opts = () => ({host:"0.peerjs.com",port:443,path:"/",secure:true,debug:0,config:gillaIce()});
+    const clean = value => String(value||"").replace(/[^\p{L}\p{N} ._!·–-]/gu,"").slice(0,36).trim();
+    let advert = null, browseUntil = 0, peer = null, leader = null, channel = null;
+    let rooms = [], error = "", connected = false, lastReply = 0, nextTry = 0, lastSent = "";
+    let timer, pushTimer;
+    const state = () => ({rooms:rooms.slice(),error,connected,published:!!advert,
+      listed:!!advert && connected && rooms.some(room=>room.code===network.getState().code)});
+    const notify = () => { const data=state(); for(const cb of listeners) cb(data); };
+    const active = () => !!advert || browseUntil > Date.now();
+    function parseRoom(v) {
+      if (!v || !/^[A-Z2-9]{6}$/.test(v.code) || !Number.isInteger(v.players) ||
+          v.players<1 || v.players>15) return null;
+      return {code:v.code,title:clean(v.title)||"Sala Gilla",players:v.players,max:15,
+        mode:["base","monster","splash","sandbox"].includes(v.mode)?v.mode:"base"};
+    }
+    function receive(list) {
+      lastReply=Date.now();
+      rooms=list.slice(0,64).map(parseRoom).filter(Boolean);
+      error=""; connected=true; notify();
+    }
+    function list() {
+      const unique=new Map();
+      for(const [owner,item] of listings) {
+        if(item.until<=Date.now()) listings.delete(owner);
+        else unique.set(item.room.code,item.room);
+      }
+      return [...unique.values()].slice(0,64);
+    }
+    function broadcast() {
+      if(pushTimer) return;
+      pushTimer=setTimeout(()=>{
+        pushTimer=null;
+        if(!leader?.open) return;
+        const records=list();
+        receive(records);
+        for(const c of readers)
+          if(c.open && !c.bufferSize && c.dataChannel?.bufferedAmount<24576)
+            c.send({t:"rooms",rooms:records});
+      },120);
+    }
+    function record(owner,room) {
+      if(!room) {
+        if(listings.delete(owner)) broadcast();
+        return;
+      }
+      if(listings.size>=64 && !listings.has(owner)) return;
+      const old=listings.get(owner);
+      listings.set(owner,{room,until:Date.now()+18000});
+      if(JSON.stringify(old?.room)!==JSON.stringify(room)) broadcast();
+    }
+    function serve(c) {
+      let since=Date.now(), count=0;
+      const timeout=setTimeout(()=>{if(!c.open)c.close()},12000);
+      c.on("data",msg=>{
+        if(!c.open || !msg || typeof msg!=="object") return;
+        if(Date.now()-since>1000){since=Date.now();count=0}
+        if(++count>10) return;
+        if(msg.t==="list"){
+          readers.add(c);
+          c.send({t:"rooms",rooms:list()});
+        } else if(msg.t==="publish") record(c,parseRoom(msg));
+        else if(msg.t==="remove") record(c,null);
+      });
+      function remove(){clearTimeout(timeout); readers.delete(c); record(c,null)}
+      c.on("close",remove); c.on("error",()=>{remove();c.close()});
+    }
+    function publish(force=false) {
+      if(!advert) return;
+      const g=network.getState();
+      if(!g.isHost || !g.connected || !g.players) return;
+      const room={t:"publish",code:g.code,title:advert.title,players:g.players,
+        mode:advert.mode||g.roster.find(p=>p.id===g.id)?.area||"base"};
+      const sig=JSON.stringify(room);
+      if(!force && lastSent===sig) return;
+      if(leader?.open) record("self",parseRoom(room));
+      else if(channel?.open) channel.send(room);
+      else return;
+      lastSent=sig;
+    }
+    function release() {
+      const oldLeader=leader, oldPeer=peer, oldChannel=channel;
+      leader=peer=channel=null;
+      clearTimeout(timer); clearTimeout(pushTimer); pushTimer=null;
+      listings.clear(); readers.clear(); lastSent="";
+      connected=false; rooms=[]; error=""; nextTry=0;
+      oldChannel?.close(); oldPeer?.destroy(); oldLeader?.destroy();
+    }
+    function retry(message, delay=2000) {
+      release();
+      if(!active()) return;
+      error=message; nextTry=Date.now()+delay; notify();
+    }
+    function elect() {
+      if(!advert || leader) return;
+      const p=leader=new Zi(key,opts());
+      p.on("open",()=>{
+        if(leader!==p) return;
+        publish(true); receive(list());
+      });
+      p.on("connection",serve);
+      p.on("disconnected",()=>{if(leader===p)retry("Reconectando à lista…")});
+      p.on("error",e=>{
+        if(leader!==p) return;
+        // Outro anfitrião publicou primeiro.
+        if(e.type==="unavailable-id") retry("",400);
+        else if(!p.open) retry("Lista indisponível. Use o código.");
+      });
+    }
+    function lookup() {
+      if(!peer?.open || channel || leader || !active()) return;
+      const c=channel=peer.connect(key,{reliable:true,serialization:"json",metadata:{app:"Gilla-list"}});
+      if(!c) return retry("Falha na consulta. Tente atualizar.");
+      c.on("open",()=>{
+        if(channel!==c) return;
+        publish(true); c.send({t:"list"});
+      });
+      c.on("data",msg=>{
+        if(channel===c && msg?.t==="rooms" && Array.isArray(msg.rooms)) receive(msg.rooms);
+      });
+      const lost=()=>{if(channel===c)retry("Atualizando a lista…",800)};
+      c.on("error",lost); c.on("close",lost);
+    }
+    function poll(force=false) {
+      if(!active()) {
+        if(peer||leader) release();
+        return;
+      }
+      if(leader?.open) {publish(true); receive(list());return}
+      if(channel?.open) {
+        if(Date.now()-lastReply>14000) return retry("Reconectando à lista…");
+        publish(true); channel.send({t:"list"}); return;
+      }
+      if(leader || channel || (!force && Date.now()<nextTry)) return;
+      lastReply=Date.now();
+      clearTimeout(timer);
+      timer=setTimeout(()=>{
+        if(!leader?.open && !channel?.open) retry("Lista indisponível. Tente usar um código.");
+      },11000);
+      if(peer?.open) {lookup();return}
+      if(peer) return;
+      const p=peer=new Zi("gilla-list-"+l0()+l0()+l0(),opts());
+      p.on("open",lookup);
+      p.on("disconnected",()=>{if(p===peer)retry("Reconectando à lista…")});
+      p.on("error",e=>{
+        if(peer!==p || leader) return;
+        if(e.type==="peer-unavailable"){
+          const old=channel; channel=null; old?.close();
+          if(advert) elect();
+          else {receive([]);nextTry=Date.now()+3000}
+        } else retry("Lista indisponível. Tente usar um código.");
+      });
+    }
+    function remove() {
+      advert=null;
+      if(channel?.open) channel.send({t:"remove"});
+      if(leader || !active()) release();
+      else poll(true);
+      notify();
+    }
+    network.subscribe(g=>{
+      if(!advert) return;
+      if(!g.connected || !g.isHost) remove();
+      else publish();
+    });
+    let nextPoll=0;
+    setInterval(()=>{
+      const now=Date.now();
+      if(now>=nextPoll || (nextTry && now>=nextTry)){
+        nextTry=0;nextPoll=now+4500;
+        poll();
+      }
+    },500);
+    window.addEventListener("pagehide",release);
+    return {
+      getState:state,
+      subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},
+      refresh(){browseUntil=Date.now()+12500;poll(true)},
+      stopBrowsing(){browseUntil=0;if(!advert) release()},
+      publish(title,mode=null) {
+        const g=network.getState();
+        if(!g.connected || !g.isHost) return;
+        advert={title:clean(title)||"Sala de "+clean(g.profile.name),mode};
+        poll(true);notify();
+      },
+      unpublish:remove
+    };
+  }
+
   function mv(i) {
     let e = document.createElement("aside");
     ((e.id = "roomInvitation"),
@@ -43234,7 +43231,7 @@ Bom jogo!`,
     function n() {
       let r = i.getState().invitation;
       if (!r || performance.now() > r.expires) {
-        e.hidden = !0;
+        if (!e.hidden) e.hidden = !0;
         return;
       }
       ((e.hidden = !1),
@@ -52839,7 +52836,17 @@ void main() {
         (V = window.gillaBoot) == null || V.show());
       let Ce = await K(D);
       if (we === b) {
-        for (let ee of v.values()) ee.group.visible = ee === Ce;
+        for (let ee of v.values()) {
+          const group = ee.group;
+          if (!group.userData.gillaMap) {
+            group.userData.gillaMap = true;
+            const update = group.updateMatrixWorld;
+            group.updateMatrixWorld = function(force) {
+              if (this.visible) update.call(this,force);
+            };
+          }
+          group.visible = ee === Ce;
+        }
         ((r.preview.visible = D === "base"),
           (w = Ce),
           (T = D),
@@ -56464,7 +56471,7 @@ void main() {
                 bo: Number.isFinite(t.bo) && Math.abs(t.bo) < 1 ? t.bo : 0,
                 p: [...c],
                 v: [...u],
-                q: rl(d),
+                q: d.map(row => row.slice()),
                 yaw: l,
                 region: h,
                 worn: [...f],
@@ -56482,7 +56489,7 @@ void main() {
                   Array.isArray(t.mq) &&
                   t.mq.length <= 160 &&
                   t.mq.every((m) => Tr(m, 4, 1.1))
-                    ? rl(t.mq)
+                    ? t.mq.map(row => row.slice())
                     : void 0,
                 mo: Tr(t.mo, 3, 2) ? [...t.mo] : void 0,
                 rgb: this.members.get(e).rgb || [9, 9, 9],
@@ -57044,7 +57051,7 @@ void main() {
           (this.meta = t),
           (this.layouts = n),
           (this.dispatch = (o) => {
-            let s = JSON.stringify(o);
+            let s = this.isHost ? JSON.stringify(o) : o;
             queueMicrotask(() => {
               var a;
               this.closed ||
@@ -57066,16 +57073,7 @@ void main() {
               if (r === 1) this.dispatch(o);
               else {
                 let c = (s = this.connections.get(r)) == null ? void 0 : s.c;
-                if (c != null && c.open) {
-                  if (
-                    o.t === "frame" &&
-                    (((a = c.dataChannel) == null ? void 0 : a.bufferedAmount) >
-                      131072 ||
-                      c.bufferSize > 2)
-                  )
-                    return;
-                  c.send(o);
-                }
+                if (c?.open) this.sendPacket(c,o);
               }
             })),
             (this.room.code = this.roomCode)));
@@ -57088,16 +57086,7 @@ void main() {
             path: "/",
             secure: !0,
             debug: 0,
-            config: {
-              iceServers: [
-                {
-                  urls: [
-                    "stun:stun.l.google.com:19302",
-                    "stun:stun1.l.google.com:19302",
-                  ],
-                },
-              ],
-            },
+            config: gillaIce(),
           }));
         (n.on("open", () => {
           var r;
@@ -57112,13 +57101,13 @@ void main() {
                   (this.room.tick(Math.min(0.2, (o - this.lastTick) / 1e3)),
                     (this.lastTick = o));
                   for (let s of this.connections.values())
-                    o - s.lastData > 15e3 && s.c.close();
+                    o - s.lastData > 22000 && s.drop();
                 }, 80)))
               : this.attach(
                   n.connect("gilamobi48-" + this.roomCode, {
                     reliable: !0,
                     serialization: "json",
-                    metadata: { app: "GilaMobi", version: 48 },
+                    metadata: { app: "GilaMobi", version: 48, motion: 1 },
                   }),
                   !1,
                   0,
@@ -57190,98 +57179,134 @@ void main() {
             }
           }));
       }
-      attach(e, t, n) {
-        let r = { c: e, lastData: performance.now() };
-        t ? this.connections.set(n, r) : (this.connection = e);
-        let o = 0,
-          s = performance.now(),
-          a = () => {
-            var u;
-            return t
-              ? ((u = this.connections.get(n)) == null ? void 0 : u.c) === e
-              : this.connection === e;
-          },
-          c = setTimeout(() => {
-            a() && (!e.open || (t && !this.room.members.has(n))) && e.close();
-          }, 15e3);
-        (e.on("open", () => {
-          var u;
-          if (this.closed) {
-            e.close();
-            return;
+      sendPacket(c, packet) {
+        const moving = packet.t === (this.isHost ? "frame" : "pose");
+
+        if (packet.t === "state") c.epoch++;
+        if (moving && (c.bufferSize || c.dataChannel?.bufferedAmount > 24576)) return;
+        // Eventos ficam no canal ordenado. Posições novas substituem as antigas.
+        if (moving && c.fastReady && c.fast?.readyState === "open") {
+          if (c.fast.bufferedAmount > 16384) return;
+          const text = JSON.stringify([c.epoch, ++c.outSeq, packet]);
+          if (text.length < 15000) {
+            try { c.fast.send(text); return; } catch { c.fastReady = false; }
           }
-          t ||
-            ((this.readyState = 1), (u = this.onopen) == null || u.call(this));
-        }),
-          e.on("data", (u) => {
-            if (!(this.closed || !a())) {
-              if (
-                ((r.lastData = performance.now()),
-                r.lastData - s > 1e3 && ((o = 0), (s = r.lastData)),
-                ++o > 70 ||
-                  !u ||
-                  typeof u != "object" ||
-                  JSON.stringify(u).length > (t ? 12288 : 131072))
-              ) {
-                e.close();
+        }
+        const text = JSON.stringify(packet);
+        if (text.length < 4000 || c.encoder.encode(text).length < 16300)
+          return c.send(packet);
+        // PeerJS rejeita JSON de 16.300 bytes. Fragmentos seguem em ordem.
+        for (let i = 0; i < text.length; i += 2200)
+          c.send({t:"piece", data:text.slice(i,i+2200), last:i+2200>=text.length});
+      }
+      attach(c, host, id) {
+        const link = {c, lastData:performance.now()};
+        if (host) this.connections.set(id,link);
+        else this.connection = c;
+        Object.assign(c,{epoch:0,outSeq:0,inSeq:0,fastReady:false});
+        let count = 0, since = link.lastData, parts = "", ended = false;
+        const current = () => host ? this.connections.get(id) === link : this.connection === c;
+        const timer = setTimeout(() => {
+          if (!c.open || (host && !this.room.members.has(id))) link.drop();
+        }, 16000);
+        link.drop = (message) => {
+          if (ended) return;
+          ended = true;
+          clearTimeout(timer);
+          c.fast?.close();
+          if (current()) {
+            if (host) {
+              this.connections.delete(id);
+              if (this.room.members.has(id)) this.room.leave(id);
+            } else {
+              this.connection = null;
+              if (!this.closed && !this.isHost) {
+                if (message) this.onerror?.({message});
+                this.close();
+              }
+            }
+          }
+          c.close();
+        };
+        function allow() {
+          link.lastData = performance.now();
+          if (link.lastData-since > 1000) { since=link.lastData; count=0; }
+          return ++count <= 120;
+        }
+        const motion = () => {
+          if (c.fast) return;
+          try {
+            const ch = c.fast = c.peerConnection.createDataChannel("gilla-motion",{
+              negotiated:true,id:42,ordered:false,maxRetransmits:0
+            });
+            ch.onopen = () => { if (current() && c.open) c.send({t:"motionReady"}); };
+            ch.onmessage = ({data}) => {
+              if (!current() || this.closed || ended || typeof data !== "string" ||
+                  data.length > (host ? 12288 : 16300) || !allow()) return;
+              let frame;
+              try { frame = JSON.parse(data); } catch { return; }
+              if (!Array.isArray(frame)) return;
+              const [epoch,seq,msg] = frame;
+              if (epoch !== c.epoch || !Number.isSafeInteger(seq) || seq <= c.inSeq ||
+                  msg?.t !== (host ? "pose" : "frame")) return;
+              c.inSeq = seq;
+              if (host) this.room.handle(id,msg);
+              else this.dispatch(msg);
+            };
+            ch.onclose = ch.onerror = () => { c.fastReady=false; };
+          } catch { c.fastReady=false; }
+        };
+        c.on("open", () => {
+          if (!current() || this.closed) return link.drop();
+          link.lastData = performance.now();
+          if (!host) { this.readyState=1; this.onopen?.(); }
+        });
+        c.on("data", msg => {
+          if (this.closed || !current() || ended) return;
+          if (!msg || typeof msg !== "object") return link.drop();
+          if (msg.t === "piece") {
+            if (typeof msg.data !== "string" || !msg.data.length ||
+                parts.length+msg.data.length > (host ? 12288 : 131072)) return link.drop();
+            parts += msg.data;
+            if (!msg.last) return;
+            try { msg = JSON.parse(parts); } catch { return link.drop(); }
+            parts = "";
+            if (!msg || typeof msg !== "object") return link.drop();
+          }
+          if (!allow()) {
+            if (msg.t === "frame" || msg.t === "pose") return;
+            return link.drop();
+          }
+          if (host && JSON.stringify(msg).length > 12288) return link.drop();
+          if (msg.t === "motionReady") { if (c.fast) c.fastReady=true; return; }
+          if (host) {
+            if (msg.t === "hello") {
+              if (msg.version !== 48) {
+                c.send({t:"error",message:"Atualize o Gilla nos dois aparelhos."});
+                setTimeout(link.drop,250);
                 return;
               }
-              if (t) {
-                if (u.t === "hello" && u.version !== 48) {
-                  (e.send({
-                    t: "error",
-                    message: "ALL PLAYERS NEED VERSION 0.48",
-                  }),
-                    setTimeout(() => e.close(), 100));
-                  return;
-                }
-                this.room.handle(
-                  n,
-                  u.t === "hello" ? { ...u, peer: e.peer } : u,
-                );
-              } else this.dispatch(u);
+              msg.peer = c.peer;
+              if (c.metadata.motion === 1) { c.send({t:"motion"}); motion(); }
             }
-          }),
-          e.on("close", () => {
-            (clearTimeout(c),
-              a() &&
-                (t
-                  ? (this.connections.delete(n),
-                    this.room.members.has(n) && this.room.leave(n))
-                  : ((this.connection = null), this.isHost || this.close())));
-          }),
-          e.on("error", () => {
-            var u;
-            a() &&
-              (t
-                ? (this.connections.delete(n),
-                  this.room.members.has(n) && this.room.leave(n),
-                  e.close())
-                : ((u = this.onerror) == null ||
-                    u.call(this, {
-                      message: "Não foi possível conectar os aparelhos. Tente outra rede.",
-                    }),
-                  this.close()));
-          }));
+            this.room.handle(id,msg);
+          } else {
+            if (msg.t === "motion") { motion(); return; }
+            if (msg.t === "state") c.epoch++;
+            this.dispatch(msg);
+          }
+        });
+        c.on("close", () => link.drop());
+        c.on("error", () => link.drop("A ligação com a sala falhou. Confira a rede e tente novamente."));
       }
+
+
       send(e) {
         var n;
         if (this.closed) return;
-        let t;
-        try {
-          t = JSON.parse(e);
-        } catch {
-          return;
-        }
-        this.isHost
-          ? this.room.handle(1, {
-              ...t,
-              code: this.roomCode,
-              peer: this.peer.id,
-            })
-          : (n = this.connection) != null && n.open &&
-            !(t.t==="pose" && (n.bufferSize>2 || n.dataChannel?.bufferedAmount>98304)) &&
-            this.connection.send(t);
+        const t = typeof e === "string" ? JSON.parse(e) : e;
+        if (this.isHost) this.room.handle(1, {...t, code:this.roomCode, peer:this.peer.id});
+        else if (this.connection?.open) this.sendPacket(this.connection,t);
       }
       close() {
         var e, t;
@@ -57436,7 +57461,7 @@ void main() {
     }
     function H(L) {
       (l == null ? void 0 : l.readyState) === WebSocket.OPEN &&
-        l.send(JSON.stringify(L));
+        l.send(ni() ? JSON.stringify(L) : L);
     }
     let B = [],
       G = Db({
@@ -57456,11 +57481,20 @@ void main() {
           a.busy,
       }),
       U = (L) => (L === p ? 1 : L === 1 ? p : L);
+    function releaseAvatar(avatar) {
+      // Only the cloned skin and skeleton belong to this player.
+      for (const mesh of avatar.cosmeticMeshes) {
+        mesh.skeleton?.dispose();
+        for (const material of [].concat(mesh.material))
+          if (material?.userData.gillaRemote) material.dispose();
+      }
+      avatar.root.removeFromParent();
+    }
     function k() {
       var L;
       (G.clear(), (B = []), (E = null));
       for (let Q of d.values())
-        (Q.root.removeFromParent(),
+        (releaseAvatar(Q),
           Q.label.removeFromParent(),Q.labelTexture.dispose(),Q.label.material.dispose(),
           (L = Q.grinner) == null || L.root.removeFromParent());
       (d.clear(), (m = []), (M = 0));
@@ -57566,7 +57600,7 @@ void main() {
               clearTimeout(P);
               abortConnect=null;
               let C = f;
-              if(C&&!ge.isHost)retryCode=y;
+              if(!ge.isHost && (C || (L && !Q.createIfMissing)))retryCode=y || L;
               ride=false;
               y="";p=g=A=v=w=0;
               ((f = !1),
@@ -57586,7 +57620,7 @@ void main() {
               if (fe !== h) return;
               let K;
               try {
-                K = JSON.parse(C.data);
+                K = typeof C.data === "string" ? JSON.parse(C.data) : C.data;
               } catch {
                 return;
               }
@@ -57664,7 +57698,7 @@ void main() {
                   ));
                 for (let [Se, ke] of d)
                   m.some((ze) => ze.id === Se) ||
-                    (ke.root.removeFromParent(),
+                    (releaseAvatar(ke),
                     ke.label.removeFromParent(),ke.labelTexture.dispose(),ke.label.material.dispose(),
                     (de = ke.grinner) == null || de.root.removeFromParent(),
                     d.delete(Se));
@@ -57695,7 +57729,7 @@ void main() {
                     (se.pose = le),
                     (se.at = performance.now()),
                     se.fresh ||
-                      (se.root.position.copy(se.target), (se.fresh = !0)));
+                      (se.root.position.copy(se.target), se.root.rotation.y = le.yaw, (se.fresh = !0)));
                   let Se = le.worn.join(",");
                   Se !== se.worn && ((se.worn = Se), se.cosmetic.wear(le.worn));
                 }
@@ -57727,6 +57761,7 @@ void main() {
         le.isSkinnedMesh &&
           (le.material = s.apes[1].baseMats[fe++].map((se) => {
             let Se = se.clone();
+            Se.userData.gillaRemote = true;
             return (
               Se.color && !Se.userData.isEye && Se.color.setRGB(1, 1, 1),
               Se
@@ -57797,7 +57832,7 @@ void main() {
         if(M===p){n.lerp(rideTarget,1-Math.exp(-L*28));r.set(0,0,0)}
         else ride=false;
       }
-      if (oe - S > 18e3) {
+      if (oe - S > 22000) {
         l == null || l.close();
         return;
       }
@@ -57866,7 +57901,7 @@ void main() {
           Je = (Ae == null ? void 0 : Ae.name) || "Gilla",
           We = (Ae == null ? void 0 : Ae.role) === "admin",
           tt = R(Ae == null ? void 0 : Ae.tagId),
-          ct = JSON.stringify(tt);
+          ct = tt ? tt.label + "|" + tt.color : "";
         if (
           Ee.labelName !== Je ||
           Ee.adminTag !== We ||
@@ -57918,7 +57953,9 @@ void main() {
         let Fe = (Ee.smoothTarget ||= u()).copy(Ee.target);
         ((Fe.y += Xe.bo || 0),
           Ee.root.position.lerp(Fe, 1 - Math.exp(-L * 16)),
-          Ee.root.rotation.set(_a, Xe.yaw, 0, "YXZ"),
+          Ee.root.rotation.set(_a, Ee.root.rotation.y + Math.atan2(
+            Math.sin(Xe.yaw - Ee.root.rotation.y), Math.cos(Xe.yaw - Ee.root.rotation.y)
+          ) * (1 - Math.exp(-L * 25)), 0, "YXZ"),
           ce(Ee.cosmeticMeshes, Xe.rgb || [9, 9, 9]),
           Sc(Ee.root, Xe.lv || 0, L, Q, Xe.gaze || [0, 0]));
         for (let Ve = 0; Ve < h0.length; Ve++)
@@ -58020,6 +58057,7 @@ void main() {
       update: W,
       getState: te,
       avatars: d,
+      get playerCount() { return m.length; },
       get transport() {
         return l;
       },
@@ -58320,7 +58358,7 @@ void main() {
             j.fill(8, 188, 304, 1, wn.line),
             X(8, 195, b.name, wn.white),
             X(8, 208, "UP/DOWN: PAGE"),
-            X(8, 221, "Gilla Rework 0.51"),
+            X(8, 221, "Gilla Rework 0.52"),
             [
               R,
               x.connected ? "PLAYERS " + x.players + "/15" : "NOT CONNECTED",
@@ -58434,7 +58472,7 @@ void main() {
       l.setAttribute("aria-modal", "true"),
       l.setAttribute("aria-label", "Computador - salas multiplayer"),
       (l.innerHTML =
-        '<section id="roomCard"><header><div><div class="cpTag">GILLA / MULTIPLAYER</div><h2>Jogar com amigos</h2></div><button id="cpBack">Voltar</button></header><div id="cpStatus" role="status"></div><div id="cpError" role="alert"></div><div id="cpStart"><button id="cpCreate">Criar sala</button><button id="cpEnter">Entrar na sala</button><div id="cpEntry" hidden><input aria-label="Código da sala" id="cpCode" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Código"><button id="cpJoin">Entrar</button></div></div><input id="cpName" hidden><div id="cpLive" hidden><div id="cpShare"><div><small>CÓDIGO DA SALA</small><div id="cpRoom"></div></div><button id="cpCopy">Copiar</button></div><div id="cpPlayers"></div><div id="cpGames"><button id="cpMonster">Be the Monster</button><button id="cpSplash">Don’t Splash</button></div><button id="cpLobby" hidden>Voltar ao lobby com a sala conectada</button><div id="cpRound"></div></div><button id="cpRetry" hidden></button><div id="cpLinks"><button id="cpMore" aria-expanded="false">Salas públicas</button><button id="cpLeave">Sair da sala</button></div><div id="cpExtra" hidden><div class="cpOptions"><label><input type="checkbox" id="cpPublic"> Publicar minha sala</label><input id="cpTitle" type="text" maxlength="36" placeholder="Título da sala pública" aria-label="Título da sala pública"></div><section class="cpDirectory"><header><h3>Salas abertas</h3><button id="cpRefresh">Atualizar</button></header><div id="cpPublicStatus" role="status"></div><div id="cpPublicList"></div><small>O anfitrião precisa manter o jogo aberto.</small></section></div><p class="cpHelp">Até 15 jogadores. O anfitrião precisa manter o jogo aberto.</p></section>'),
+        '<section id="roomCard"><header><div><div class="cpTag">GILLA / MULTIPLAYER</div><h2 id="cpHeading">Salas</h2></div><button id="cpBack">Voltar</button></header><div id="cpStatus" role="status"></div><div id="cpError" role="alert"></div><div id="cpStart"><button id="cpCreatePublic">Criar pública</button><button id="cpCreate">Criar privada</button><button id="cpEnter">Usar código</button></div><div id="cpEntry" hidden><input aria-label="Código da sala" id="cpCode" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Código da sala"><button id="cpJoin">Entrar</button></div><input id="cpName" hidden><div id="cpLive" hidden><div id="cpShare"><div><small>CÓDIGO DA SALA</small><div id="cpRoom"></div></div><button id="cpCopy">Copiar</button></div><div id="cpType" role="status"></div><div id="cpPlayers"></div><div id="cpGames"><button id="cpMonster">Be the Monster</button><button id="cpSplash">Don’t Splash</button></div><button id="cpLobby" hidden>Voltar ao lobby com a sala conectada</button><div id="cpRound"></div></div><button id="cpRetry" hidden></button><div id="cpLinks" hidden><button id="cpVisibility" hidden></button><button id="cpLeave">Sair da sala</button></div><div id="cpExtra" hidden><section class="cpDirectory"><header><h3>Servidores públicos</h3><button id="cpRefresh">Atualizar</button></header><div id="cpPublicStatus" role="status"></div><div id="cpPublicList"></div><small hidden></small></section></div><p class="cpHelp">Até 15 jogadores por sala. Mantenha o jogo aberto se você for o anfitrião.</p></section>'),
       document.body.appendChild(l),
       n.getState().transport === "WebSocket" &&
         ((l.querySelector(".cpHelp").textContent =
@@ -58525,7 +58563,11 @@ void main() {
         (h("cpGames").hidden = t.engine.area !== "base"),
         (h("cpLobby").hidden = t.engine.area === "base"),
         (h("cpRound").textContent = t.engine.area !== "base" ? "Você pode sair da partida sem fechar a sala." : J.isHost ? "Escolha um modo para convidar a sala." : "Aguarde um convite ou escolha um modo."),
-        (h("cpMore").hidden = J.connecting),
+        (h("cpHeading").textContent = J.connected ? "Sua sala" : "Salas"),
+        (h("cpLinks").hidden = !J.connected && !J.connecting),
+        (h("cpExtra").hidden = J.connected || J.connecting),
+        (h("cpVisibility").hidden = !J.connected || !J.isHost),
+        (h("cpEntry").hidden = J.connected || J.connecting || !enterCode),
         (h("cpRetry").hidden = !J.retryCode || J.connected || J.connecting),
         (h("cpRetry").textContent="Voltar à sala "+J.retryCode),
         (h("cpBack").textContent = J.connected ? "Jogar" : "Explorar"),
@@ -58533,7 +58575,7 @@ void main() {
           ? `${J.players} de 15 jogadores \xB7 ${J.isHost ? "Voc\xEA \xE9 anfitri\xE3o" : "Conectado"}`
           : J.connecting
             ? "Conectando\u2026"
-            : "Crie uma sala privada ou use o código de um amigo."),
+            : "Entre pela lista ou use o código de um amigo."),
         (h("cpRoom").textContent = J.connected ? J.code : ""),
         (h("cpRoom").hidden = !J.connected),
         (h("cpError").textContent = A || J.error),
@@ -58541,8 +58583,6 @@ void main() {
         (h("cpJoin").disabled = J.connecting || J.connected),
         (h("cpCode").disabled = J.connecting || J.connected),
         (h("cpName").disabled = J.connecting),
-        (h("cpPublic").disabled = J.connecting || (J.connected && !J.isHost)),
-        (h("cpTitle").disabled = J.connecting || (J.connected && !J.isHost)),
         (h("cpLeave").style.display =
           J.connected || J.connecting ? "block" : "none"),
         (h("cpLeave").textContent = J.connecting ? "Cancelar" : "Sair da sala"),
@@ -58587,13 +58627,16 @@ void main() {
         (h("cpName").value = n.getState().profile.name),
         (h("cpCode").value = ""),
         (w = document.activeElement),
-        (h("cpExtra").hidden=true), h("cpMore").setAttribute("aria-expanded","false"),
+        (enterCode=false),
         (S=""), I());
       if(g.quick){p="open";y=1;l.style.display="flex"}
       l.firstElementChild.scrollTop=0;
+      if(!n.connected) browse();
+      F();
     }
     function j() {
       var J;
+      stopBrowsing();
       p === "closed" ||
         p === "closing" ||
         ((l.style.display = "none"),
@@ -58603,7 +58646,7 @@ void main() {
         c());
       if (g?.quick) {p="closed";y=0;g=null;document.body.classList.remove("computer-open");M=0}
     }
-    async function X(J) {
+    async function X(J, publish=false) {
       if (n.getState().connecting || n.getState().connected) return;
       A = "";
       h("cpName").value=n.getState().profile.name;
@@ -58624,13 +58667,14 @@ void main() {
         return;
       }
       try {
-        (await n.connect(ce),
-          (h("cpExtra").hidden=true),
-          h("cpMore").setAttribute("aria-expanded","false"),
-          J &&
-            n.getState().isHost &&
-            h("cpPublic").checked &&
-            i.publish(h("cpTitle").value));
+        stopBrowsing();
+        h("cpEntry").hidden=true;
+        const ready = n.connect(ce);
+        I();
+        await ready;
+        enterCode=false;
+        if(J && publish && n.getState().isHost) i.publish("");
+        l.firstElementChild.scrollTop=0;
       } catch (err) {
         if(err.name==="AbortError")return;
         A =
@@ -58638,57 +58682,60 @@ void main() {
           "N\xE3o foi poss\xEDvel conectar. Tente novamente.";
       }
       I();
+      F();
+      if (!n.connected && p!=="closed") browse();
     }
-    let lastPublic="";
+    let lastPublic="", enterCode=false, pollTimer;
+    function stopBrowsing() {
+      clearInterval(pollTimer);
+      pollTimer=null;
+      i.stopBrowsing?.();
+    }
+    function browse() {
+      if (pollTimer || p==="closed" || n.connected || n.getState().connecting) return;
+      i.refresh();
+      pollTimer=setInterval(()=>i.refresh(),9000);
+    }
     function F() {
-      if(h("cpExtra").hidden)return;
-      let J = i.getState(),
-        ce = n.getState();
-      let signature=JSON.stringify([J.rooms,J.connected,J.error,ce.connected,ce.connecting,ce.code]);
+      if(p==="closed") return;
+      const J=i.getState(), ce=n.getState();
+      const signature=JSON.stringify([J.rooms,J.connected,J.error,J.published,J.listed,ce.connected,ce.connecting,ce.isHost,ce.code,ce.players]);
       if(lastPublic===signature)return;
       lastPublic=signature;
-      ((h("cpPublicStatus").textContent =
-        J.error ||
-        (J.connected
-          ? J.rooms.length
-            ? J.rooms.length + " salas abertas"
-            : "Nenhuma sala p\xFAblica aberta agora."
-          : J.central
-            ? "Consultando o servidor\u2026"
-            : "Conectando \xE0 lista P2P\u2026")),
-        h("cpPublicList").replaceChildren());
-      for (let be of J.rooms) {
-        let Re = document.createElement("div");
-        Re.className = "publicRoom";
-        let H = document.createElement("div"),
-          B = document.createElement("strong"),
-          G = document.createElement("span"),
-          U = document.createElement("button");
-        ((B.textContent = be.title),
-          (G.textContent =
-            be.players +
-            "/15 \xB7 " +
-            (be.mode === "monster"
-              ? "Monster"
-              : be.mode === "splash"
-                ? "Don\u2019t Splash"
-                : "Lobby")),
-          H.append(B, G),
-          (U.textContent =
-            ce.connected && ce.code === be.code ? "Sua sala" : "Entrar"),
-          (U.disabled = ce.connected || ce.connecting),
-          (U.onclick = () => {
-            ((h("cpCode").value = be.code), X(!1));
-          }),
-          Re.append(H, U),
-          h("cpPublicList").append(Re));
+      if(ce.connected || ce.connecting){
+        if(ce.connected && ce.isHost){
+          h("cpVisibility").textContent=J.published?"Tornar privada":"Tornar pública";
+          h("cpType").textContent=!J.published?"Privada · só por código":
+            J.listed || J.central?"Pública · aparece na lista":J.error||"Publicando na lista…";
+        } else h("cpType").textContent="";
+        return;
       }
+      const list=J.rooms.filter(room=>room.mode!=="sandbox");
+      h("cpPublicStatus").textContent=J.error || (!J.connected?"Buscando salas…":
+        !list.length?"Nenhuma sala aberta agora. Crie uma pública para aparecer aqui.":"");
+      const root=h("cpPublicList"), scroll=root.scrollTop;
+      root.replaceChildren();
+      for(const room of list){
+        const row=document.createElement("div"), details=document.createElement("div"),
+          name=document.createElement("strong"), mode=document.createElement("span"),
+          join=document.createElement("button");
+        row.className="publicRoom";
+        name.textContent=room.title;
+        mode.textContent=room.players+"/15  ·  "+(room.mode==="monster"?"Be the Monster":
+          room.mode==="splash"?"Don’t Splash":"Lobby");
+        details.append(name,mode);
+        join.disabled=room.players>=15;
+        join.textContent=join.disabled?"Lotada":"Entrar";
+        join.onclick=()=>{h("cpCode").value=room.code;X(false)};
+        row.append(details,join);
+        root.append(row);
+      }
+      root.scrollTop=scroll;
     }
-    h("cpMore").onclick=()=>{
-      let extra=h("cpExtra");extra.hidden=!extra.hidden;
-      h("cpMore").setAttribute("aria-expanded",String(!extra.hidden));
-      if(!extra.hidden){i.refresh();F();h("cpMore").scrollIntoView({block:"nearest"})}
+    h("cpVisibility").onclick=()=>{
+      if(n.getState().isHost) i.getState().published?i.unpublish():i.publish("");
     };
+    h("cpCreatePublic").onclick=()=>X(true,true);
     h("cpCopy").onclick=async()=>{
       let code=n.getState().code;
       try {await navigator.clipboard.writeText(code);h("cpCopy").textContent="Copiado"}
@@ -58702,22 +58749,25 @@ void main() {
     ((h("cpRefresh").onclick = () => {
       (i.refresh(), F());
     }),
-      (h("cpPublic").onchange = () => {
-        n.getState().isHost &&
-          (h("cpPublic").checked
-            ? i.publish(h("cpTitle").value)
-            : i.unpublish());
-      }),
       i.subscribe(F),
-      n.subscribe(F),
+      n.subscribe(g=>{
+        if(p==="closed")return;
+        if(!g.connected&&!g.connecting) browse();
+        I(); F();
+      }),
       (d.onclick = ()=>$("quick")),
-      (h("cpEnter").onclick=()=>__AER.editCode(h("cpCode"))),
+      (h("cpEnter").onclick=()=>{
+        if(__AER.on) return __AER.editCode(h("cpCode"));
+        enterCode=!enterCode;
+        h("cpEntry").hidden=!enterCode;
+        if(enterCode)h("cpCode").focus();
+      }),
       (h("cpBack").onclick = j),
       (h("cpCreate").onclick = () => X(!0)),
       (h("cpRetry").onclick=()=>{h("cpCode").value=n.getState().retryCode;X(false)}),
       (h("cpJoin").onclick = () => X(!1)),
       (h("cpLeave").onclick = () => {
-        (n.disconnect(), (A = ""), (h("cpPublic").checked=false), I());
+        enterCode=false; n.disconnect(); A=""; h("cpCode").value=""; I();browse();
       }),
       h("cpName").addEventListener("change", () =>
         n.setProfile({ name: h("cpName").value }),
@@ -60997,7 +61047,7 @@ void main() {
   try {
     fi = new su({
       antialias: !1,
-      powerPreference: nn ? "low-power" : "high-performance",
+      powerPreference: "high-performance",
       precision: nn ? "mediump" : "highp",
     });
   } catch (i) {

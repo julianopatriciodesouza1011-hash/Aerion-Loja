@@ -33,8 +33,8 @@
     maxPush: 4.0,           // m/s, teto do empurrão de uma mão (o modo VR antigo do jogo usava 2,8)
     jumpGuard: 0.32,        // m, salto de uma mão num quadro que é tratado como falha do rastreio
     settleMs: 110,          // ms antes de uma mão que reapareceu poder empurrar
-    renderScaleMin: 0.45,   // fração mínima da resolução nativa quando o aparelho não acompanha
-    anisotropy: 4,          // filtragem das texturas vistas de lado (chão, paredes); no perfil leve, 2
+    renderScaleMin: 0.78,   // fração mínima da resolução nativa quando o aparelho não acompanha
+    anisotropy: 4,          // filtragem das texturas vistas de lado (chão, paredes); até o limite da GPU
     convergence: 1.6,       // m, distância em que os dois olhos se cruzam no perfil leve (um desenho só do mundo)
     runSpeed: 3.4,          // m/s, velocidade do assistente de corrida (abaixo do limite de 4,1 m/s que derruba o Gilla)
     runAccel: 12,           // m/s², quanto o assistente acelera por segundo
@@ -55,9 +55,11 @@
   // 1024), estéreo nativo quando solicitado pelo launcher, distância de visão curta com neblina, resolução
   // adaptativa. "completo": estéreo de verdade (dois desenhos), visão longe, edição normal. Escolha no menu do jogo.
   var PROFILES = {
-    leve: { mono: true, start: 0.82, max: 1.0, far: 36, fogNear: 14, aniso: 2, faces: true, ui: 2 },
+    leve: { mono: true, start: 1.0, max: 1.0, far: 29, fogNear: 13, aniso: 4, faces: true, ui: 2 },
     completo: { mono: false, start: 1.0, max: 1.0, far: 0, fogNear: 0, aniso: 4, faces: false, ui: 1 }
   };
+  var fixedResolution = false;
+  try { fixedResolution = localStorage.getItem('gilla.aerion.native') === '1'; } catch {}
   var profileName = 'leve';
   try { if (localStorage.getItem('gilla.aerion.graphics') === 'completo') profileName = 'completo'; } catch (e) { }
   var PROFILE = PROFILES[profileName];
@@ -668,6 +670,17 @@
     });
     function palmLabel(){palm.querySelector('small').textContent=(invertPalm?'Invertida':'Natural')+' · inverta se estiver vendo o dorso no lugar da palma';}
     palmLabel();
+    var resolution = row('aerionResolution','Resolução do visor',function() {
+      fixedResolution = !fixedResolution;
+      try { localStorage.setItem('gilla.aerion.native',fixedResolution?'1':'0'); } catch {}
+      R.nat = 0;
+      labelResolution();
+    });
+    function labelResolution(){
+      resolution.querySelector('small').textContent = fixedResolution ?
+        'Nativa · 100% fixos' : 'Automática · 78% a 100%';
+    }
+    labelResolution();
     var runNames = { 0: 'Desligado', 1: 'Normal', 1.5: 'Forte' };
     var gfx = row('aerionGraphics', 'Gráficos no Aerion', function () {
       var next = profileName === 'leve' ? 'completo' : 'leve';
@@ -694,7 +707,7 @@
       });
     });
     (document.getElementById('menuPane-play') || pane).prepend(rooms);
-    rooms.querySelector('small').textContent='Crie um código ou digite o de um amigo';
+    rooms.querySelector('small').textContent='Servidores públicos e salas por código';
     var setRun = function () { run.querySelector('small').textContent = runNames[RUN.level] + ' · olhe para baixo e mova a mão de leve para andar'; };
     setRun();
     pane.prepend(visor);
@@ -735,23 +748,44 @@
   }
 
   /** Resolução adaptativa entre `renderScaleMin` e o teto do perfil; troca devagar e com folga (cada troca realoca o buffer). */
+  // Ao girar a cabeça, picos isolados não devem provocar realocações.
   function adapt(renderer, tNow) {
-    if (R.lastT) { var dt = tNow - R.lastT; if (dt > 0 && dt < 250) R.ema += (dt - R.ema) * 0.05; }
+    var dt = tNow - R.lastT;
     R.lastT = tNow;
-    var nat = nativeRatio(), max = nat * PROFILE.max, min = nat * TUNING.renderScaleMin;
-    // carregando (tela de abertura, nome), os quadros são lentos por causa do download, não da cena
-    var started = R.started || !!(G() && G().getState && G().getState().started);
-    if (!started || !R.started) {
-      var want = nat * PROFILE.start;
-      if (started) { R.started = true; R.ema = 16.7; R.ratioAt = tNow; }
-      if (Math.abs(R.ratio - want) > 0.01) { R.ratio = want; renderer.setPixelRatio(want); renderer.setSize(innerWidth, innerHeight); }
+    var nat = nativeRatio();
+    if (!R.started && G()?.getState().started) {
+      R.started = true;
+      R.ratioAt = tNow;
+    }
+    if (!R.nat || Math.abs(nat-R.nat) > 0.025 || dt > 500 || !R.started || fixedResolution) {
+      R.nat = nat;
+      R.windowAt = tNow;
+      R.count = R.late = R.slow = R.good = 0;
+      R.ratioAt = tNow;
+      const want = nat*PROFILE.start;
+      if (Math.abs(R.ratio-want)>.01) renderer.setPixelRatio(R.ratio=want);
       return;
     }
-    if (tNow - R.ratioAt < (R.ema > 38 ? 600 : 2100)) return;
-    var next = Math.min(R.ratio, max);
-    if (R.ema > 26 && next > min) next = Math.max(min, next - nat * 0.1);
-    else if (R.ema < 19 && next < max) next = Math.min(max, next + nat * 0.06);
-    if (Math.abs(next - R.ratio) > 0.01) { R.ratio = next; R.ratioAt = tNow; renderer.setPixelRatio(next); }
+    if (dt>0 && dt<250) {
+      R.count++;
+      if (dt>22) R.late++;
+    }
+    if (tNow-R.windowAt < 1400) return;
+    const late = R.late / Math.max(1,R.count);
+    R.slow = late>.35 ? R.slow+1 : 0;
+    // Um pico de CPU não deve manter a resolução reduzida para sempre.
+    const hz = 1000*R.count/(tNow-R.windowAt);
+    R.good = late<.17 && hz>55 ? R.good+1 : 0;
+    R.count = R.late = 0;
+    R.windowAt = tNow;
+    var next = R.ratio;
+    if (R.slow>=2) next = Math.max(nat*TUNING.renderScaleMin,next-nat*.11);
+    else if (R.good>=5) next = Math.min(nat*PROFILE.max,next+nat*.11);
+    if (Math.abs(next-R.ratio)>.01) {
+      renderer.setPixelRatio(R.ratio=next);
+      R.ratioAt = tNow;
+      R.slow = R.good = 0;
+    }
   }
 
   /** Anisotropia nas texturas da cena (o jogo deixa 1): uma vez por textura, conferido a cada 2 s para as que chegarem depois. */
@@ -769,7 +803,7 @@
         if (t && t.isTexture && !sharpened.has(t)) { sharpened.add(t); if (t.anisotropy < max && t.generateMipmaps !== false) { t.anisotropy = max; t.needsUpdate = true; } }
       }
     };
-    scene.traverse(function (o) { if (o.material) { if (Array.isArray(o.material)) o.material.forEach(fix); else fix(o.material); } });
+    scene.traverseVisible(function (o) { if (o.material) { if (Array.isArray(o.material)) o.material.forEach(fix); else fix(o.material); } });
   }
 
   /**
@@ -808,9 +842,10 @@
     return p.x + p.y * 3.1 + p.z * 7.3 + q.x * 11 + q.y * 13 + q.z * 17 + q.w * 19 + s.x * 23 + s.y * 29 + s.z * 31;
   }
   function freezeVisit(o, keep, parentOk) {
-    if (keep(o)) return;                                         // o Gilla e a câmera: nem eles nem nada pendurado neles
+    if (keep(o) || (!o.visible && o.userData.gillaMap)) return;                                         // o Gilla e a câmera: nem eles nem nada pendurado neles
     var st = FZ.st.get(o);
     if (!st) { st = { sig: sig(o), still: 0, dyn: false, frozen: false }; FZ.st.set(o, st); }
+    if (st.frozen) FZ.next.push(o);
     if (!st.frozen) {
       var v = sig(o);
       if (v !== st.sig) { st.sig = v; if (st.still > 0 || st.seen) st.dyn = true; st.still = 0; } else st.still++;
@@ -818,8 +853,8 @@
     }
     var selfOk = parentOk && !st.dyn && st.still >= 4 && o.matrixAutoUpdate && !o.isSkinnedMesh && !o.isBone && !o.isCamera && !o.isLight;
     if (selfOk && !st.frozen) {
-      o.updateMatrix(); o.updateMatrixWorld(false);
-      o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; st.frozen = true; FZ.frozen++; FZ.list.push(o);
+      o.updateMatrix(); o.updateWorldMatrix(true, false);
+      o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; st.frozen = true; FZ.frozen++; FZ.next.push(o);
     }
     var ch = o.children;
     for (var i = 0; i < ch.length; i++) freezeVisit(ch[i], keep, selfOk || st.frozen);
@@ -849,8 +884,17 @@
     FZ.at = tNow;
     var g = G(), player = g && g.player, cam = g && g.camera;
     var keep = function (o) { return o === player || o === cam; };
+    // Reconstrua a lista só com descendentes da cena ativa. Remover um
+    // grupo não zera o parent dos filhos e a lista antiga os retinha.
+    FZ.next = FZ.next || [];
+    FZ.next.length = 0;
     var ch = scene.children;
     for (var i = 0; i < ch.length; i++) freezeVisit(ch[i], keep, true);
+    var old = FZ.list;
+    FZ.list = FZ.next;
+    FZ.frozen = FZ.list.length;
+    old.length = 0;
+    FZ.next = old;
   }
   /** Algo novo pendurado numa parte congelada: solta na hora (senão apareceria na origem até a próxima conferência). */
   function hookAdd(t) {
@@ -890,6 +934,7 @@
   var RT_MARGIN = 0.04;
 
   /** O callback de desenho do jogo, dentro do Aerion. Desenha nos olhos que o launcher indicou; o jogo não desenha a imagem dele. */
+  function visibleObject(item) { return item.visible; }
   function render(renderer, scene, camera) {
     var F = A.frame;
     if(!F.eyeCount)return false;
@@ -923,6 +968,7 @@
     scene.updateMatrixWorld();
     headWorld(camera);
     ui.update(tNow, camera);
+    ui.visibleThisFrame = ui.scene.children.some(visibleObject);
     var keepScene = scene.matrixWorldAutoUpdate, keepClear = renderer.autoClear, keepScissor = renderer.getScissorTest();
     var cc = renderer.getClearColor(tmp.clear || (tmp.clear = new (T().Color)())), ca = renderer.getClearAlpha();
     var near = camera.near || 0.05, far = PROFILE.far ? Math.min(camera.far || 1000, PROFILE.far + 2) : (camera.far || 1000);
@@ -987,7 +1033,7 @@
           uu.off.value = e.offset;
           renderer.render(R.comp.scene, R.comp.cam);
         } else renderer.render(scene, ec);
-        if (ui.scene.children.length) {
+        if (ui.visibleThisFrame) {
           renderer.autoClear = false;
           if (!mono) renderer.clearDepth();
           renderer.render(ui.scene, ec);
@@ -1000,7 +1046,7 @@
       renderer.setScissorTest(keepScissor);
       renderer.setViewport(0, 0, innerWidth, innerHeight);
     }
-    if (F.compat) lensMask(); else if (R.mask) R.mask.hidden = true;
+    if (F.compat) lensMask(); else if (R.mask && !R.mask.hidden) R.mask.hidden = true;
     return true;
   }
 
@@ -1013,7 +1059,7 @@
       c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483646';
       document.body.append(c);
     }
-    c.hidden = false;
+    if (c.hidden) c.hidden = false;
     var key = [innerWidth,innerHeight,F.visor,F.eyes[0].x,F.eyes[0].y,F.eyes[0].w,F.lens.k].join('/');
     if (c.dataset.key === key) return;
     c.dataset.key = key;
@@ -1768,7 +1814,8 @@
       place(clock,cw,cw*44/256,1.35,fitHeight(1.35,.74)*.45,0,.32);
     }
     // barra do HUD
-    if (tNow - barState.at > (barState.dirty ? 220 : 700) * PROFILE.ui) {
+    if ((tNow<barUntil || inputHand(0) || G()?.network?.connected && G()?.modes?.engine.area !== "base") &&
+        tNow - barState.at > (barState.dirty ? 150 : 530) * PROFILE.ui) {
       barState.at = tNow;
       var items = modal.visible ? [] : collectBar(mirror.root);
       var key = items.map(function (it) { return it.label + (it.button ? '1' : '0'); }).join('|');
@@ -1815,7 +1862,7 @@
   };
 
   // ---------------------------------------------------------------- voz
-  var voice = { mode: -1, muted: null, talk: false, tryAt: 0, denied: false };
+  var voice = { lastCheck: -100, mode: -1, muted: null, talk: false, tryAt: 0, denied: false };
   A.on('mic', function (e) { if (!e.granted) voice.denied = true; });
   function voiceSync(F) {
     var g = G(), v = g && g.voice, net = g && g.network;
@@ -1827,14 +1874,18 @@
       if (voice.mode !== -1) voice.denied = false;        // a pessoa mexeu no microfone pelo menu: pode tentar de novo
       voice.mode = mode; voice.muted = muted;
     }
-    var s = v.getState(), ns = net && net.getState ? net.getState() : {};
+    var talk = mode === 0 && !muted && (F.voice.sending || F.voice.held);
+    if (talk !== voice.talk) { voice.talk = talk; v.talk(talk); }
+    // O gesto é imediato. A indicação de voz acompanha a análise de áudio.
+    var time=now();
+    if(time-voice.lastCheck<80) return;
+    voice.lastCheck=time;
+    var s = v.getState();
     // na sala com mais alguém e sem estar mudo, a voz liga sozinha (a primeira vez o launcher pergunta pelo microfone)
-    if (!muted && !voice.denied && ns.connected && (ns.players || 0) > 1 && !s.enabled && !s.busy && now() > voice.tryAt) {
+    if (!muted && !voice.denied && net?.connected && net.playerCount > 1 && !s.enabled && !s.busy && now() > voice.tryAt) {
       voice.tryAt = now() + 20000;
       try { v.enable(); } catch (e) { }
     }
-    var talk = mode === 0 && !muted && (F.voice.sending || F.voice.held);
-    if (talk !== voice.talk) { voice.talk = talk; v.talk(talk); }
     A.company = !!(s.enabled && !s.muted && s.peers && s.peers.length);
     A.pushToTalk = !!s.ptt;
     A.transmitting = !!s.transmitting;
