@@ -2,6 +2,8 @@
 
 [Catálogo do launcher](https://julianopatriciodesouza1011-hash.github.io/Aerion-Loja/catalog.json)
 
+**[Helios](https://julianopatriciodesouza1011-hash.github.io/Aerion-Loja/jogos/helios/)** · Para usar a câmera e os ponteiros do Aerion, [instale o Aerion Android 4.22.3](https://github.com/julianopatriciodesouza1011-hash/Aerion-Loja/releases/download/v4.22.3/Aerion-Helios-4.22.3.apk) e abra Loja → Jogos → Helios.
+
 **Gilla** · Criado por Tpbrr_dev. Abra pelo Aerion para usar o rastreamento das mãos e os controles de voz.
 
 ## Publicar um jogo
